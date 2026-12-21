@@ -281,8 +281,15 @@ class AgentAccessibilityService : AccessibilityService() {
         if (point.x > 0 && point.y > 0) point.x to point.y else null
     }.getOrNull()
 
-    private fun selectedWindowOnDisplay(displayId: Int): AccessibilityWindowInfo? =
-        windowsOnAllDisplays.get(displayId).orEmpty()
+    private fun selectedWindowOnDisplay(displayId: Int): AccessibilityWindowInfo? {
+        val list = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            windowsOnAllDisplays.get(displayId).orEmpty()
+        } else if (displayId == android.view.Display.DEFAULT_DISPLAY) {
+            windows.orEmpty()
+        } else {
+            emptyList()
+        }
+        return list
             .asSequence()
             .filter { window ->
                 window.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
@@ -295,6 +302,7 @@ class AgentAccessibilityService : AccessibilityService() {
                     .thenByDescending { it.isFocused || it.isActive },
             )
             .firstOrNull()
+    }
 
     private fun activeRootOnDisplay(displayId: Int): AccessibilityNodeInfo? {
         val window = selectedWindowOnDisplay(displayId) ?: return null
@@ -306,7 +314,11 @@ class AgentAccessibilityService : AccessibilityService() {
         runAccessibilityQuery {
             var inspectedRoot = false
             var hasUnknownRelevantWindow = false
-            val displayWindows = windowsOnAllDisplays.get(android.view.Display.DEFAULT_DISPLAY).orEmpty()
+            val displayWindows = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                windowsOnAllDisplays.get(android.view.Display.DEFAULT_DISPLAY).orEmpty()
+            } else {
+                windows.orEmpty()
+            }
             for (window in displayWindows) {
                 queryExecutor.ensureActive()
                 val root = window.root
@@ -398,7 +410,12 @@ class AgentAccessibilityService : AccessibilityService() {
         ) { observation ->
             // 系统可能在滚动后清掉节点缓存，source 必须复制事件后在后台解析。
             val eventCopy = try {
-                AccessibilityEvent(event)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    AccessibilityEvent(event)
+                } else {
+                    @Suppress("DEPRECATION")
+                    AccessibilityEvent.obtain(event)
+                }
             } catch (error: RuntimeException) {
                 AndroidAgentLogger.warnThrottled("scroll_event_copy") {
                     "Agent accessibility action=observe_scroll_event " +
@@ -418,7 +435,11 @@ class AgentAccessibilityService : AccessibilityService() {
 
     private fun resolveScrollSignal(event: AccessibilityEvent): ScrollSignal? {
         val source = try {
-            event.getSource(0)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                event.getSource(0)
+            } else {
+                event.source
+            }
         } catch (error: RuntimeException) {
             AndroidAgentLogger.warnThrottled("scroll_event_source") {
                 "Agent accessibility action=resolve_scroll_event " +
@@ -1104,6 +1125,9 @@ class AgentAccessibilityService : AccessibilityService() {
         val connectionToken = serviceToken
         val node = runAccessibilityQuery { findFocusedEditableNode(displayId) }
             ?: return NodeActionResult.failure("NO_FOCUSED_EDITABLE", "没有获得输入焦点的可编辑节点")
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            return NodeActionResult.failure("UNSUPPORTED_API", "Android 10 不支持 ACTION_IME_ENTER")
+        }
         return when (performNodeAction(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id, connectionToken = connectionToken)) {
             ActionDispatch.ACCEPTED -> NodeActionResult.success(method = "ACTION_IME_ENTER")
             ActionDispatch.REJECTED -> NodeActionResult.failure("ACTION_FAILED", "输入节点拒绝回车动作")
@@ -1416,7 +1440,9 @@ class AgentAccessibilityService : AccessibilityService() {
             }
             val gesture = runCatching {
                 GestureDescription.Builder().apply {
-                    if (displayId != android.view.Display.DEFAULT_DISPLAY) {
+                    if (displayId != android.view.Display.DEFAULT_DISPLAY &&
+                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
+                    ) {
                         setDisplayId(displayId)
                     }
                     addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))

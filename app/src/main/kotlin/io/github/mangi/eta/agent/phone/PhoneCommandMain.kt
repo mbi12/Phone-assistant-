@@ -16,7 +16,17 @@ internal object PhoneCommandMain {
         val result =
             try {
                 if (Process.myUid() != 0) PhoneOperation.error("ROOT_REQUIRED", "需要 Root 身份")
-                val input = System.`in`.readNBytes(128 * 1024 + 1)
+                val input = run {
+                    val limit = 128 * 1024 + 1
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (out.size() < limit) {
+                        val read = System.`in`.read(buf, 0, minOf(buf.size, limit - out.size()))
+                        if (read < 0) break
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
                 if (input.size > 128 * 1024) PhoneOperation.error("PHONE_INPUT_LIMIT", "请求超过大小限制")
                 val request = JSONObject(input.toString(Charsets.UTF_8))
                 if (request.optInt("version") != 1)

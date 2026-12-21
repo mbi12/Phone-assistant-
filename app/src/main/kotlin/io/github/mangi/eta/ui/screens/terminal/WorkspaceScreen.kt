@@ -62,9 +62,9 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<WorkspaceMessage?>(null) }
-    var publicAccess by remember { mutableStateOf(Environment.isExternalStorageManager()) }
+    var publicAccess by remember { mutableStateOf(io.github.mangi.eta.agent.terminal.TerminalRuntime.publicStorageGranted) }
     val accessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        publicAccess = Environment.isExternalStorageManager()
+        publicAccess = io.github.mangi.eta.agent.terminal.TerminalRuntime.publicStorageGranted
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {

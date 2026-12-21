@@ -96,7 +96,7 @@ internal fun SharedFoldersScreen(
     if (removeTarget != null) retainedRemoveTarget = removeTarget
     var notice by remember { mutableStateOf<String?>(null) }
     val publicAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (Environment.isExternalStorageManager()) {
+        if (TerminalRuntime.publicStorageGranted) {
             pickerSession += 1
             showPicker = true
         } else {
@@ -117,7 +117,7 @@ internal fun SharedFoldersScreen(
     LaunchedEffect(Unit) { refreshSources(mounts) }
 
     val onAddMountClick: () -> Unit = {
-        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
+        if (TerminalRuntime.rootAvailable || TerminalRuntime.publicStorageGranted) {
             pickerSession += 1
             showPicker = true
         } else {

@@ -61,10 +61,18 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
     val accessibilityEnabled = isAgentAccessibilityEnabled(context) || AgentAccessibilityService.isAvailable()
     val rootEnabled = RootAccess.isGranted
     val notificationsEnabled = context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
-    val exactAlarmEnabled = runCatching {
-        context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
-    }.getOrDefault(false)
-    val allFilesEnabled = Environment.isExternalStorageManager()
+    val exactAlarmEnabled = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        runCatching {
+            context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+        }.getOrDefault(false)
+    } else {
+        true
+    }
+    val allFilesEnabled = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
     val microphoneEnabled = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val locationAccess = DeviceLocationProvider.accessState(context)
     val notificationHistoryEnabled = io.github.mangi.eta.agent.device.AgentNotificationHistoryService.isEnabled(context)

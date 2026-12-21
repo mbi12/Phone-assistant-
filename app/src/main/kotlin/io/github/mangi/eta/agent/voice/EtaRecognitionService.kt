@@ -112,16 +112,22 @@ class EtaRecognitionService : RecognitionService() {
         override fun onEvent(eventType: Int, params: Bundle) = Unit
 
         override fun onSegmentResults(segmentResults: Bundle) {
-            runCatching { callback.segmentResults(segmentResults) }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                runCatching { callback.segmentResults(segmentResults) }
+            }
         }
 
         override fun onEndOfSegmentedSession() {
-            runCatching { callback.endOfSegmentedSession() }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                runCatching { callback.endOfSegmentedSession() }
+            }
             releaseRecognizer(callback)
         }
 
         override fun onLanguageDetection(results: Bundle) {
-            runCatching { callback.languageDetection(results) }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching { callback.languageDetection(results) }
+            }
         }
     }
 }

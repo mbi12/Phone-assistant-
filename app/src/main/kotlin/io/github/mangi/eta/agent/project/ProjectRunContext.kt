@@ -187,7 +187,15 @@ internal object ProjectInstructionLoader {
         val sb = StringBuilder()
         var truncated = false
         file.inputStream().use { raw ->
-            val bounded = raw.readNBytes(MAX_GUIDE_BYTES + 1)
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            val limit = MAX_GUIDE_BYTES + 1
+            while (out.size() < limit) {
+                val read = raw.read(buf, 0, minOf(buf.size, limit - out.size()))
+                if (read < 0) break
+                out.write(buf, 0, read)
+            }
+            val bounded = out.toByteArray()
             val bytesToDecode = if (bounded.size > MAX_GUIDE_BYTES) {
                 truncated = true
                 bounded.copyOf(MAX_GUIDE_BYTES)

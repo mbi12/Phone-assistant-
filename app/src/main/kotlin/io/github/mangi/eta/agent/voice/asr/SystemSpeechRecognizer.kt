@@ -17,7 +17,9 @@ internal object SystemSpeechRecognizer {
         resolveExternalService(appContext)?.let { component ->
             return SpeechRecognizer.createSpeechRecognizer(appContext, component)
         }
-        return if (SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+        ) {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
         } else {
             null

@@ -290,6 +290,7 @@ internal class AccessibilityScreenshotCapturer(
         )
     }
 
+    @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.R)
     private fun convertToSoftwareBitmap(screenshot: AccessibilityService.ScreenshotResult): Bitmap? =
         screenshot.hardwareBuffer.use { hardwareBuffer ->
             val wrapped = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)

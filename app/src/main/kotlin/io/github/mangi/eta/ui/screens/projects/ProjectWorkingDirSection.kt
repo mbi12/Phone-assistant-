@@ -237,7 +237,7 @@ internal fun ProjectWorkingDirSection(
                         PreviewText(stringResource(R.string.project_working_dir_linux_preview, linuxMapped), highlighted = true)
                     androidPath != null -> {
                         PreviewText(stringResource(R.string.project_working_dir_not_in_linux))
-                        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
+                        if (TerminalRuntime.rootAvailable || TerminalRuntime.publicStorageGranted) {
                             ChoiceChip(
                                 text = stringResource(R.string.project_working_dir_add_mount),
                                 selected = false,

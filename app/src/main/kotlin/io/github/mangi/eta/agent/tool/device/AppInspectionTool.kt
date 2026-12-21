@@ -73,11 +73,20 @@ internal class AppInspectionTool(private val context: Context) {
     }
 
     private fun installSource(manager: PackageManager, packageName: String): JSONObject = try {
-        val source = manager.getInstallSourceInfo(packageName)
-        JSONObject().put("available", true)
-            .put("installing_package", source.installingPackageName ?: JSONObject.NULL)
-            .put("initiating_package", source.initiatingPackageName ?: JSONObject.NULL)
-            .put("originating_package", source.originatingPackageName ?: JSONObject.NULL)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val source = manager.getInstallSourceInfo(packageName)
+            JSONObject().put("available", true)
+                .put("installing_package", source.installingPackageName ?: JSONObject.NULL)
+                .put("initiating_package", source.initiatingPackageName ?: JSONObject.NULL)
+                .put("originating_package", source.originatingPackageName ?: JSONObject.NULL)
+        } else {
+            @Suppress("DEPRECATION")
+            val installer = manager.getInstallerPackageName(packageName)
+            JSONObject().put("available", true)
+                .put("installing_package", installer ?: JSONObject.NULL)
+                .put("initiating_package", JSONObject.NULL)
+                .put("originating_package", JSONObject.NULL)
+        }
     } catch (_: PackageManager.NameNotFoundException) {
         JSONObject().put("available", false).put("code", "INSTALL_SOURCE_UNAVAILABLE")
     } catch (_: SecurityException) {
