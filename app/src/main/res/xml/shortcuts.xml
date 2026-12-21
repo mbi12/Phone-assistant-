@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
+        android:shortcutId="companion"
+        android:enabled="true"
+        android:icon="@drawable/companion_avatar"
+        android:shortcutShortLabel="@string/shortcut_companion">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.mangi.eta"
+            android:targetClass="io.github.mangi.eta.home.CompanionActivity" />
+    </shortcut>
+    <shortcut
         android:shortcutId="quick_ask"
         android:enabled="true"
         android:icon="@drawable/ic_assistant_sparkle"

@@ -10,60 +10,100 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.github.mangi.eta.R
 import kotlin.math.abs
 
 /**
- * Draggable, edge-snapping floating assistant orb (Android 10+ compatible).
- * Tapping opens QuickAssistantActivity right over the current screen.
+ * Always-on interactive animated companion floating directly over the home screen
+ * and apps (Android 10+ compatible, zero background box).
+ *
+ * Gestures:
+ *  - Tap her cap/head  -> headpat + floating hearts
+ *  - Tap face/body     -> waves hello + speech caption
+ *  - Double-tap        -> heart hands / peace wink / signature pose combo
+ *  - Drag anywhere     -> smooth physics tilt + snaps softly to edge
+ *  - Long-press        -> attentive thinking pose + opens Quick Ask popup
  */
 class FloatingAssistantService : Service() {
 
     private var windowManager: WindowManager? = null
-    private var bubbleView: View? = null
+    private var rootView: LinearLayout? = null
+    private var speechView: TextView? = null
+    private var companionView: CompanionCharacterView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var hideSpeechRunnable: Runnable? = null
+    private var lastTapMs = 0L
+    private var pendingSingleTap: Runnable? = null
+    private var comboIndex = 0
+    private var sizeMode = SIZE_MEDIUM
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        sizeMode = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_SIZE, SIZE_MEDIUM)
         ensureNotificationChannel()
         startForegroundSafe()
-        showBubble()
+        showCompanion()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_CYCLE_SIZE -> {
+                sizeMode = (sizeMode + 1) % 3
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_SIZE, sizeMode).apply()
+                removeOverlay()
+                showCompanion()
+                speakBrief(sizeLabel())
+                return START_STICKY
+            }
+            ACTION_WAVE -> {
+                companionView?.playWave()
+                speakBrief("Hey! I'm right here!")
+                return START_STICKY
+            }
         }
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (bubbleView == null) {
-            showBubble()
+        if (rootView == null) {
+            showCompanion()
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
-        removeBubble()
+        hideSpeechRunnable?.let { handler.removeCallbacks(it) }
+        pendingSingleTap?.let { handler.removeCallbacks(it) }
+        removeOverlay()
         super.onDestroy()
     }
 
@@ -82,14 +122,13 @@ class FloatingAssistantService : Service() {
 
     private fun ensureNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        val existing = manager.getNotificationChannel(CHANNEL_ID)
-        if (existing != null) return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Floating assistant bubble",
+            "Floating companion",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Keeps the floating assistant orb available on your home screen."
+            description = "Keeps your animated companion interactive on your home screen."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -97,56 +136,104 @@ class FloatingAssistantService : Service() {
 
     private fun buildNotification(): Notification {
         val immutable = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val askIntent = Intent(this, QuickAssistantActivity::class.java)
+        val interactIntent = Intent(this, CompanionActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val stopIntent = Intent(this, FloatingAssistantService::class.java)
-            .setAction(ACTION_STOP)
+        val sizeIntent = Intent(this, FloatingAssistantService::class.java).setAction(ACTION_CYCLE_SIZE)
+        val stopIntent = Intent(this, FloatingAssistantService::class.java).setAction(ACTION_STOP)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Assistant bubble is active")
-            .setContentText("Tap the floating orb or tap here to ask anything.")
+            .setContentTitle("Your companion is on screen")
+            .setContentText("Tap her to wave, double-tap for poses, long-press to ask.")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(PendingIntent.getActivity(this, 1, askIntent, immutable))
-            .addAction(
-                0,
-                "Hide",
-                PendingIntent.getService(this, 2, stopIntent, immutable),
-            )
+            .setContentIntent(PendingIntent.getActivity(this, 10, interactIntent, immutable))
+            .addAction(0, "Size", PendingIntent.getService(this, 11, sizeIntent, immutable))
+            .addAction(0, "Hide", PendingIntent.getService(this, 12, stopIntent, immutable))
             .build()
     }
 
+    private fun widthForMode(): Int = when (sizeMode) {
+        SIZE_SMALL -> dp(104)
+        SIZE_LARGE -> dp(188)
+        else -> dp(144)
+    }
+
+    private fun heightForMode(): Int = (widthForMode() * 4) / 3
+
+    private fun sizeLabel(): String = when (sizeMode) {
+        SIZE_SMALL -> "Small size"
+        SIZE_LARGE -> "Large size"
+        else -> "Medium size"
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private fun showBubble() {
-        if (bubbleView != null || !Settings.canDrawOverlays(this)) return
+    private fun showCompanion() {
+        if (rootView != null || !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WindowManager::class.java) ?: return
         windowManager = wm
 
-        val sizePx = dp(56)
-        val padPx = dp(14)
-        val edgeMarginPx = dp(8)
+        val charW = widthForMode()
+        val charH = heightForMode()
+        val speechReserve = dp(42)
+        val edgeMargin = dp(4)
         val dm = resources.displayMetrics
 
-        val orb = ImageView(this).apply {
-            setBackgroundResource(R.drawable.bg_assistant_orb)
-            setImageResource(R.drawable.ic_assistant_sparkle)
-            setPadding(padPx, padPx, padPx, padPx)
-            elevation = dp(8).toFloat()
-            contentDescription = "Open assistant"
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            clipChildren = false
+            clipToPadding = false
         }
 
+        val speech = TextView(this).apply {
+            text = "Hey there!"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setBackgroundResource(R.drawable.bg_quick_card)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            gravity = Gravity.CENTER
+            alpha = 0f
+            visibility = View.INVISIBLE
+            maxLines = 2
+            elevation = dp(4).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(4)
+            }
+            setOnClickListener { openQuickAssistant() }
+        }
+
+        val character = CompanionCharacterView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(charW, charH)
+            contentDescription = "Interactive assistant companion"
+        }
+
+        container.addView(speech)
+        container.addView(character)
+
+        val totalW = maxOf(charW, dp(148))
+        val totalH = charH + speechReserve
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val defaultX = dm.widthPixels - totalW - edgeMargin
+        val defaultY = (dm.heightPixels * 0.44f).toInt()
+        val startX = prefs.getInt(KEY_X, defaultX).coerceIn(0, (dm.widthPixels - totalW).coerceAtLeast(0))
+        val startY = prefs.getInt(KEY_Y, defaultY).coerceIn(dp(24), (dm.heightPixels - totalH - dp(24)).coerceAtLeast(dp(24)))
+
         val params = WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
+            totalW,
+            totalH,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dm.widthPixels - sizePx - edgeMarginPx
-            y = (dm.heightPixels * 0.42f).toInt()
+            x = startX
+            y = startY
         }
 
         val touchSlop = dp(10)
@@ -154,17 +241,32 @@ class FloatingAssistantService : Service() {
         var initialY = 0
         var downRawX = 0f
         var downRawY = 0f
+        var downLocalY = 0f
+        var lastRawX = 0f
         var moved = false
+        var longPressTriggered = false
 
-        orb.setOnTouchListener { _, event ->
+        val longPressRunnable = Runnable {
+            if (!moved) {
+                longPressTriggered = true
+                character.playThinking(holdMs = 1500L)
+                speakBrief("Listening...")
+                openQuickAssistant()
+            }
+        }
+
+        character.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
                     initialY = params.y
                     downRawX = event.rawX
                     downRawY = event.rawY
+                    downLocalY = event.y
+                    lastRawX = event.rawX
                     moved = false
-                    orb.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start()
+                    longPressTriggered = false
+                    handler.postDelayed(longPressRunnable, 480L)
                     true
                 }
 
@@ -173,24 +275,44 @@ class FloatingAssistantService : Service() {
                     val dy = event.rawY - downRawY
                     if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         moved = true
+                        handler.removeCallbacks(longPressRunnable)
                     }
                     if (moved) {
                         val metrics = resources.displayMetrics
                         params.x = (initialX + dx.toInt())
-                            .coerceIn(0, (metrics.widthPixels - sizePx).coerceAtLeast(0))
+                            .coerceIn(-dp(16), (metrics.widthPixels - totalW + dp(16)).coerceAtLeast(0))
                         params.y = (initialY + dy.toInt())
-                            .coerceIn(dp(24), (metrics.heightPixels - sizePx - dp(24)).coerceAtLeast(dp(24)))
-                        runCatching { wm.updateViewLayout(orb, params) }
+                            .coerceIn(dp(20), (metrics.heightPixels - totalH - dp(12)).coerceAtLeast(dp(20)))
+                        val vx = (event.rawX - lastRawX) * 0.45f
+                        character.setDragTilt(vx)
+                        lastRawX = event.rawX
+                        runCatching { wm.updateViewLayout(container, params) }
                     }
                     true
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    orb.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-                    if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
-                        openQuickAssistant()
-                    } else {
-                        snapToEdge(wm, orb, params, sizePx, edgeMarginPx)
+                    handler.removeCallbacks(longPressRunnable)
+                    character.resetTiltAnimated()
+                    if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !longPressTriggered) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapMs < 290L) {
+                            pendingSingleTap?.let { handler.removeCallbacks(it) }
+                            pendingSingleTap = null
+                            lastTapMs = 0L
+                            handleDoubleTap(character)
+                        } else {
+                            lastTapMs = now
+                            val tappedHead = downLocalY < charH * 0.30f
+                            val tapTask = Runnable {
+                                pendingSingleTap = null
+                                handleSingleTap(character, tappedHead)
+                            }
+                            pendingSingleTap = tapTask
+                            handler.postDelayed(tapTask, 260L)
+                        }
+                    } else if (moved) {
+                        snapToEdge(wm, container, params, totalW, edgeMargin)
                     }
                     true
                 }
@@ -200,31 +322,87 @@ class FloatingAssistantService : Service() {
         }
 
         runCatching {
-            wm.addView(orb, params)
-            bubbleView = orb
+            wm.addView(container, params)
+            rootView = container
+            speechView = speech
+            companionView = character
             layoutParams = params
+            character.postDelayed({
+                if (isRunning) {
+                    character.playWave(haptic = false)
+                    speakBrief("Hi! Tap me!")
+                }
+            }, 350L)
         }.onFailure {
             stopSelf()
         }
+    }
+
+    private fun handleSingleTap(character: CompanionCharacterView, tappedHead: Boolean) {
+        if (tappedHead) {
+            character.playHeadpat()
+            speakBrief(HEADPAT_LINES.random())
+        } else {
+            character.playWave()
+            speakBrief(WAVE_LINES.random())
+        }
+    }
+
+    private fun handleDoubleTap(character: CompanionCharacterView) {
+        when (comboIndex % 3) {
+            0 -> {
+                character.playHeart()
+                speakBrief(HEART_LINES.random())
+            }
+            1 -> {
+                character.playPeaceWink()
+                speakBrief("Gotchu!")
+            }
+            else -> {
+                character.playSignaturePose()
+                speakBrief("Vibe check!")
+            }
+        }
+        comboIndex++
+    }
+
+    private fun speakBrief(text: String) {
+        val tv = speechView ?: return
+        hideSpeechRunnable?.let { handler.removeCallbacks(it) }
+        tv.text = text
+        tv.visibility = View.VISIBLE
+        tv.animate().cancel()
+        tv.animate().alpha(1f).setDuration(150L).start()
+        val hide = Runnable {
+            tv.animate().alpha(0f).setDuration(260L).withEndAction {
+                tv.visibility = View.INVISIBLE
+            }.start()
+        }
+        hideSpeechRunnable = hide
+        handler.postDelayed(hide, 2300L)
     }
 
     private fun snapToEdge(
         wm: WindowManager,
         view: View,
         params: WindowManager.LayoutParams,
-        sizePx: Int,
+        totalW: Int,
         marginPx: Int,
     ) {
         val screenW = resources.displayMetrics.widthPixels
-        val targetX = if (params.x + sizePx / 2 < screenW / 2) {
+        val targetX = if (params.x + totalW / 2 < screenW / 2) {
             marginPx
         } else {
-            (screenW - sizePx - marginPx).coerceAtLeast(marginPx)
+            (screenW - totalW - marginPx).coerceAtLeast(marginPx)
         }
         val startX = params.x
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putInt(KEY_X, targetX)
+            .putInt(KEY_Y, params.y)
+            .apply()
         if (startX == targetX) return
         ValueAnimator.ofInt(startX, targetX).apply {
-            duration = 180L
+            duration = 200L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 params.x = anim.animatedValue as Int
@@ -242,9 +420,11 @@ class FloatingAssistantService : Service() {
         runCatching { startActivity(intent) }
     }
 
-    private fun removeBubble() {
-        val view = bubbleView ?: return
-        bubbleView = null
+    private fun removeOverlay() {
+        val view = rootView ?: return
+        rootView = null
+        speechView = null
+        companionView = null
         layoutParams = null
         runCatching { windowManager?.removeViewImmediate(view) }
     }
@@ -258,7 +438,34 @@ class FloatingAssistantService : Service() {
     companion object {
         private const val CHANNEL_ID = "eta_floating_bubble"
         private const val NOTIFICATION_ID = 4401
+        private const val PREFS = "eta_companion_prefs"
+        private const val KEY_SIZE = "overlay_size"
+        private const val KEY_X = "overlay_x"
+        private const val KEY_Y = "overlay_y"
+        private const val SIZE_SMALL = 0
+        private const val SIZE_MEDIUM = 1
+        private const val SIZE_LARGE = 2
+
         const val ACTION_STOP = "io.github.mangi.eta.home.FLOATING_STOP"
+        const val ACTION_CYCLE_SIZE = "io.github.mangi.eta.home.FLOATING_SIZE"
+        const val ACTION_WAVE = "io.github.mangi.eta.home.FLOATING_WAVE"
+
+        private val WAVE_LINES = listOf(
+            "Hey! Need anything?",
+            "Hi! What's up?",
+            "Right here!",
+            "Yo! Hold me to ask!",
+        )
+        private val HEADPAT_LINES = listOf(
+            "Hehe, thanks!",
+            "Aww stop~",
+            "Okay that's nice!",
+        )
+        private val HEART_LINES = listOf(
+            "Love the energy!",
+            "Always got you!",
+            "You're the best!",
+        )
 
         @Volatile
         var isRunning: Boolean = false

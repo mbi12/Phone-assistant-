@@ -7,7 +7,9 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -26,12 +28,14 @@ import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
 import io.github.mangi.eta.ui.MainActivity
 
 /**
- * Lightweight translucent card floating right over the home screen or active app.
- * Uses pure Android views for instant open speed and full Android 10 compatibility.
+ * Lightweight translucent card floating right over the home screen or active app,
+ * with your animated companion peeking above the card and reacting in real time.
  */
 class QuickAssistantActivity : Activity() {
 
     private lateinit var bubbleButton: Button
+    private lateinit var companionPeek: CompanionCharacterView
+    private var tapCycle = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +59,34 @@ class QuickAssistantActivity : Activity() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#7A000000"))
             setOnClickListener { finish() }
+            clipChildren = false
+            clipToPadding = false
         }
+
+        val bottomStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        // Companion peeking right over the top edge of the card!
+        companionPeek = CompanionCharacterView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(138), dp(176)).apply {
+                bottomMargin = -dp(24)
+            }
+            contentDescription = "Tap your companion"
+            setOnClickListener {
+                when (tapCycle % 4) {
+                    0 -> playWave()
+                    1 -> playPeaceWink()
+                    2 -> playHeart()
+                    else -> playSignaturePose()
+                }
+                tapCycle++
+            }
+        }
+        bottomStack.addView(companionPeek)
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -63,6 +94,7 @@ class QuickAssistantActivity : Activity() {
             setPadding(dp(18), dp(16), dp(18), dp(16))
             isClickable = true
             isFocusable = true
+            elevation = dp(8).toFloat()
         }
 
         // Header row
@@ -77,6 +109,13 @@ class QuickAssistantActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val interactBtn = makePillButton("Interact") {
+            startActivity(
+                Intent(this, CompanionActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+            finish()
+        }
         val fullAppBtn = makePillButton("Open App") {
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -84,7 +123,9 @@ class QuickAssistantActivity : Activity() {
             )
             finish()
         }
+        (fullAppBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
         header.addView(title)
+        header.addView(interactBtn)
         header.addView(fullAppBtn)
         card.addView(header)
 
@@ -108,6 +149,15 @@ class QuickAssistantActivity : Activity() {
                 topMargin = dp(12)
             }
         }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!s.isNullOrBlank() && companionPeek.getCurrentPose() != CompanionCharacterView.Pose.THINKING) {
+                    companionPeek.playThinking(holdMs = 3000L, haptic = false)
+                }
+            }
+        })
         input.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 sendPrompt(input.text?.toString().orEmpty())
@@ -168,13 +218,18 @@ class QuickAssistantActivity : Activity() {
         }
         bubbleButton = makePillButton(bubbleLabel()) {
             if (!Settings.canDrawOverlays(this)) {
-                requestOverlayPermission("Allow 'Display over other apps' to turn on the floating bubble.")
+                requestOverlayPermission("Allow 'Display over other apps' so she can float on your home screen.")
             } else {
                 FloatingAssistantService.toggle(this)
                 bubbleButton.text = bubbleLabel()
+                if (FloatingAssistantService.isRunning) {
+                    companionPeek.playHeart()
+                } else {
+                    companionPeek.playWave()
+                }
                 Toast.makeText(
                     this,
-                    if (FloatingAssistantService.isRunning) "Floating bubble enabled" else "Floating bubble hidden",
+                    if (FloatingAssistantService.isRunning) "Companion floating on home screen" else "Floating companion hidden",
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -200,18 +255,28 @@ class QuickAssistantActivity : Activity() {
         actions.addView(sendBtn)
         card.addView(actions)
 
-        val cardLp = FrameLayout.LayoutParams(
+        bottomStack.addView(
+            card,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        val stackLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM,
         ).apply {
             leftMargin = dp(12)
             rightMargin = dp(12)
-            bottomMargin = dp(20)
+            bottomMargin = dp(18)
         }
-        root.addView(card, cardLp)
+        root.addView(bottomStack, stackLp)
         setContentView(root)
         input.requestFocus()
+
+        companionPeek.postDelayed({ companionPeek.playWave(haptic = false) }, 220L)
     }
 
     override fun onResume() {
@@ -222,7 +287,7 @@ class QuickAssistantActivity : Activity() {
     }
 
     private fun bubbleLabel(): String =
-        if (FloatingAssistantService.isRunning) "Hide Bubble" else "Float Bubble"
+        if (FloatingAssistantService.isRunning) "Hide Float" else "Float Home"
 
     private fun makePillButton(label: String, onClick: () -> Unit): Button =
         Button(this).apply {
@@ -244,9 +309,11 @@ class QuickAssistantActivity : Activity() {
     private fun sendPrompt(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) {
+            companionPeek.playPeaceWink()
             Toast.makeText(this, "Type a message first", Toast.LENGTH_SHORT).show()
             return
         }
+        companionPeek.playTalk(400L, haptic = true)
         val intent = Intent(this, MainActivity::class.java).apply {
             action = Intent.ACTION_SEND
             type = "text/plain"

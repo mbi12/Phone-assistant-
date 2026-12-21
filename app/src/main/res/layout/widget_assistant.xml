@@ -13,12 +13,11 @@
 
     <ImageView
         android:id="@+id/widget_app_btn"
-        android:layout_width="38dp"
-        android:layout_height="38dp"
-        android:background="@drawable/bg_assistant_orb"
-        android:contentDescription="@string/app_name"
-        android:padding="9dp"
-        android:src="@drawable/ic_assistant_sparkle" />
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:contentDescription="@string/shortcut_companion"
+        android:scaleType="centerCrop"
+        android:src="@drawable/companion_avatar" />
 
     <TextView
         android:id="@+id/widget_ask_btn"

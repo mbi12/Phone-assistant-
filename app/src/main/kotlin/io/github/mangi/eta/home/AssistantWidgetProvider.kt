@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.widget.RemoteViews
 import android.widget.Toast
 import io.github.mangi.eta.R
-import io.github.mangi.eta.ui.MainActivity
 
 /**
  * Home screen widget providing one-tap access to quick chat, voice overlay,
@@ -62,8 +61,8 @@ class AssistantWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_assistant)
             val immutable = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
-            val appIntent = Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val appIntent = Intent(context, CompanionActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             views.setOnClickPendingIntent(
                 R.id.widget_app_btn,
                 PendingIntent.getActivity(context, REQ_APP, appIntent, immutable),
