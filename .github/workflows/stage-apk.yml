@@ -1,0 +1,60 @@
+name: Stage Built APK
+
+on:
+  push:
+    branches:
+      - "arena/78b440b7-phone-assistant"
+    paths:
+      - ".github/workflows/stage-apk.yml"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  stage:
+    name: Stage APK blob
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download built APK artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: Eta-v4.0.2-debug+178481a.apk
+          run-id: "50790684952"
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/apk
+
+      - name: Upload APK as git blob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_FILE="$(find "${RUNNER_TEMP}/apk" -type f -name '*.apk' | head -n 1)"
+          if [[ -z "$APK_FILE" ]]; then
+            echo "::error::No APK found in downloaded artifact"
+            exit 1
+          fi
+          SIZE=$(stat -c%s "$APK_FILE")
+          echo "::notice::APK_SIZE=$SIZE"
+          python3 - "$APK_FILE" "${RUNNER_TEMP}/blob.json" <<'PY'
+          import base64, json, sys
+          with open(sys.argv[1], "rb") as f:
+              data = base64.b64encode(f.read()).decode("ascii")
+          with open(sys.argv[2], "w", encoding="utf-8") as out:
+              json.dump({"content": data, "encoding": "base64"}, out)
+          PY
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            --data-binary "@${RUNNER_TEMP}/blob.json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/blobs")
+          CODE=$(echo "$RESP" | tail -n 1)
+          BODY=$(echo "$RESP" | sed '$d')
+          if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+            echo "::error::HTTP $CODE: $(echo "$BODY" | head -c 500)"
+            exit 1
+          fi
+          SHA=$(echo "$BODY" | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'])")
+          echo "::notice::BLOB_SHA=$SHA"
