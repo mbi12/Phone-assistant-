@@ -145,16 +145,28 @@ internal class AccessibilityServiceEnforcer(
                 controlReceiver = it
             }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
-                        addAction(AccessibilityProtectionProtocol.ACTION_SET)
-                        addAction(AccessibilityProtectionProtocol.ACTION_RECOVER)
-                    },
-                    AccessibilityProtectionProtocol.PERMISSION,
-                    handler,
-                    Context.RECEIVER_EXPORTED,
-                )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(
+                        receiver,
+                        IntentFilter().apply {
+                            addAction(AccessibilityProtectionProtocol.ACTION_SET)
+                            addAction(AccessibilityProtectionProtocol.ACTION_RECOVER)
+                        },
+                        AccessibilityProtectionProtocol.PERMISSION,
+                        handler,
+                        Context.RECEIVER_EXPORTED,
+                    )
+                } else {
+                    context.registerReceiver(
+                        receiver,
+                        IntentFilter().apply {
+                            addAction(AccessibilityProtectionProtocol.ACTION_SET)
+                            addAction(AccessibilityProtectionProtocol.ACTION_RECOVER)
+                        },
+                        AccessibilityProtectionProtocol.PERMISSION,
+                        handler,
+                    )
+                }
                 controlReceiverRegistered = true
             } catch (failure: RuntimeException) {
                 logFailure("无法注册无障碍保护控制入口", failure)
@@ -193,18 +205,32 @@ internal class AccessibilityServiceEnforcer(
                 }
             }.also { packageReceiver = it }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
-                        addAction(Intent.ACTION_PACKAGE_ADDED)
-                        addAction(Intent.ACTION_PACKAGE_CHANGED)
-                        addAction(Intent.ACTION_PACKAGE_REPLACED)
-                        addDataScheme("package")
-                    },
-                    null,
-                    handler,
-                    Context.RECEIVER_NOT_EXPORTED,
-                )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(
+                        receiver,
+                        IntentFilter().apply {
+                            addAction(Intent.ACTION_PACKAGE_ADDED)
+                            addAction(Intent.ACTION_PACKAGE_CHANGED)
+                            addAction(Intent.ACTION_PACKAGE_REPLACED)
+                            addDataScheme("package")
+                        },
+                        null,
+                        handler,
+                        Context.RECEIVER_NOT_EXPORTED,
+                    )
+                } else {
+                    context.registerReceiver(
+                        receiver,
+                        IntentFilter().apply {
+                            addAction(Intent.ACTION_PACKAGE_ADDED)
+                            addAction(Intent.ACTION_PACKAGE_CHANGED)
+                            addAction(Intent.ACTION_PACKAGE_REPLACED)
+                            addDataScheme("package")
+                        },
+                        null,
+                        handler,
+                    )
+                }
                 packageReceiverRegistered = true
             } catch (failure: RuntimeException) {
                 logFailure("无法监听 Eta 包变化", failure)
@@ -227,19 +253,34 @@ internal class AccessibilityServiceEnforcer(
                 }
             }.also { lifecycleReceiver = it }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
-                        addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
-                        addAction(Intent.ACTION_BOOT_COMPLETED)
-                        addAction(Intent.ACTION_USER_UNLOCKED)
-                        // 回到解锁态时确认一次真实连接，稳定期间不轮询。
-                        addAction(Intent.ACTION_USER_PRESENT)
-                    },
-                    null,
-                    handler,
-                    Context.RECEIVER_NOT_EXPORTED,
-                )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(
+                        receiver,
+                        IntentFilter().apply {
+                            addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
+                            addAction(Intent.ACTION_BOOT_COMPLETED)
+                            addAction(Intent.ACTION_USER_UNLOCKED)
+                            // 回到解锁态时确认一次真实连接，稳定期间不轮询。
+                            addAction(Intent.ACTION_USER_PRESENT)
+                        },
+                        null,
+                        handler,
+                        Context.RECEIVER_NOT_EXPORTED,
+                    )
+                } else {
+                    context.registerReceiver(
+                        receiver,
+                        IntentFilter().apply {
+                            addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
+                            addAction(Intent.ACTION_BOOT_COMPLETED)
+                            addAction(Intent.ACTION_USER_UNLOCKED)
+                            // 回到解锁态时确认一次真实连接，稳定期间不轮询。
+                            addAction(Intent.ACTION_USER_PRESENT)
+                        },
+                        null,
+                        handler,
+                    )
+                }
                 lifecycleReceiverRegistered = true
             } catch (failure: RuntimeException) {
                 logFailure("无法监听 owner 用户生命周期", failure)

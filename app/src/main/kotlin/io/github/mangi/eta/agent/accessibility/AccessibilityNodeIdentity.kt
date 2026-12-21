@@ -1,5 +1,16 @@
 package io.github.mangi.eta.agent.accessibility
 
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+
+/** API 33+ returns AccessibilityNodeInfo.uniqueId; earlier Android versions return empty string. */
+internal fun AccessibilityNodeInfo.safeUniqueId(): String =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        uniqueId.orEmpty()
+    } else {
+        ""
+    }
+
 /** 可在 JVM 中验证的节点身份指纹；viewId 不是列表项唯一标识。 */
 internal data class AccessibilityNodeIdentity(
     val uniqueId: String,

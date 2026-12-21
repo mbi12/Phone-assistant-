@@ -31,10 +31,11 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
     override fun onCreate() {
         super.onCreate()
         setUiEnabled(false)
-        context.registerReceiver(
+        androidx.core.content.ContextCompat.registerReceiver(
+            context,
             controlReceiver,
             IntentFilter(ACTION_HIDE_FOR_FOREGROUND_OPERATION),
-            Context.RECEIVER_NOT_EXPORTED,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
 
@@ -51,7 +52,7 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         shown = false
         screenContext = EtaAssistantScreenContexts.begin(
             showFlags,
-            args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java).orEmpty(),
+            args?.let { androidx.core.os.BundleCompat.getParcelableArrayList(it, KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java) }.orEmpty(),
         )
     }
 

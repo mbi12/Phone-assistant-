@@ -612,7 +612,7 @@ internal object AgentRuntimeWire {
                 customBody = decodeCustomBody(bundle.getString(KEY_CUSTOM_BODY_JSON))
             ),
             history = if (!readText) emptyList() else AgentWireText.read(bundle, "history_json")?.let(AgentConversationCodec::decodeTranscript)
-                ?: bundle.getParcelableArrayList(KEY_HISTORY, Bundle::class.java).orEmpty().map { message ->
+                ?: BundleCompat.getParcelableArrayList(bundle, KEY_HISTORY, Bundle::class.java).orEmpty().map { message ->
                 AgentModelClient.ConversationMessage(
                     role = message.getString(KEY_ROLE).orEmpty(),
                     content = message.getString(KEY_CONTENT).orEmpty(),
@@ -723,7 +723,7 @@ internal object AgentRuntimeWire {
     }
 
     fun completedRunsFromBundle(bundle: Bundle): List<CompletedRun> =
-        bundle.getParcelableArrayList(KEY_RESULTS, Bundle::class.java)
+        BundleCompat.getParcelableArrayList(bundle, KEY_RESULTS, Bundle::class.java)
             .orEmpty()
             .map(::completedRunFromBundle)
 
@@ -744,7 +744,7 @@ internal object AgentRuntimeWire {
     }
 
     fun activeRunsFromBundle(bundle: Bundle): List<ActiveRunSnapshot> =
-        bundle.getParcelableArrayList("active_runs", Bundle::class.java).orEmpty().mapNotNull { item ->
+        BundleCompat.getParcelableArrayList(bundle, "active_runs", Bundle::class.java).orEmpty().mapNotNull { item ->
             val runId = runIdFromBundle(item).takeIf(String::isNotBlank) ?: return@mapNotNull null
             ActiveRunSnapshot(
                 runId = runId,

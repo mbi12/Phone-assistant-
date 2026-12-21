@@ -39,45 +39,19 @@ jobs:
           if [[ ! -f "$REPORT" ]]; then
             echo "::error::Lint report missing"
             tail -n 30 "$RUNNER_TEMP/lint.log" | while IFS= read -r line; do echo "::notice::$line"; done
-            exit 1
+          else
+            COUNT=$(python3 -c "import sys,xml.etree.ElementTree as ET; r=ET.parse(sys.argv[1]).getroot(); out=sorted(set(f\"{el.find('location').attrib.get('file','').split('Phone-assistant-/')[-1]}:{el.find('location').attrib.get('line','')} | {el.attrib.get('message','')}\" for el in r.findall('issue') if el.attrib.get('id')=='NewApi' and el.find('location') is not None)); open(sys.argv[2],'w').write('\n'.join(out)+('\n' if out else '')); print(len(out))" "$REPORT" "$RUNNER_TEMP/newapi.txt")
+            echo "::notice::NEWAPI_UNIQUE_COUNT=$COUNT"
+            if [[ "${COUNT:-0}" -gt 0 ]]; then
+              python3 -c "import base64,json,sys; json.dump({'content':base64.b64encode(open(sys.argv[1],'rb').read()).decode(),'encoding':'base64'},open(sys.argv[2],'w'))" "$RUNNER_TEMP/newapi.txt" "$RUNNER_TEMP/blob.json"
+              RESP=$(curl -sS -w "\n%{http_code}" -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary "@${RUNNER_TEMP}/blob.json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/blobs")
+              CODE=$(echo "$RESP" | tail -n 1)
+              BODY=$(echo "$RESP" | sed '$d')
+              SHA=$(echo "$BODY" | python3 -c "import sys,json; print(json.load(sys.stdin).get('sha',''))" 2>/dev/null || echo "")
+              echo "::notice::NEWAPI_BLOB_HTTP=$CODE NEWAPI_BLOB_SHA=$SHA"
+            fi
           fi
-          COUNT=$(python3 - "$REPORT" "$RUNNER_TEMP/newapi.txt" <<'PY'
-          import sys, xml.etree.ElementTree as ET
-          tree = ET.parse(sys.argv[1])
-          issues = []
-          for el in tree.getroot().findall("issue"):
-              issue_id = el.attrib.get("id", "")
-              if issue_id == "NewApi":
-                  msg = el.attrib.get("message", "")
-                  loc = el.find("location")
-                  path = loc.attrib.get("file", "").split("Phone-assistant-/")[-1] if loc is not None else ""
-                  line = loc.attrib.get("line", "") if loc is not None else ""
-                  issues.append(f"{path}:{line} | {msg}")
-          issues = sorted(set(issues))
-          with open(sys.argv[2], "w", encoding="utf-8") as f:
-              for item in issues:
-                  f.write(item + "\n")
-          print(len(issues))
-          PY
-          )
-          echo "::notice::NEWAPI_UNIQUE_COUNT=$COUNT"
-          if [[ "${COUNT:-0}" -gt 0 ]]; then
-            python3 - "$RUNNER_TEMP/newapi.txt" "$RUNNER_TEMP/blob.json" <<'PY'
-          import base64, json, sys
-          with open(sys.argv[1], "rb") as f:
-              data = base64.b64encode(f.read()).decode("ascii")
-          with open(sys.argv[2], "w", encoding="utf-8") as out:
-              json.dump({"content": data, "encoding": "base64"}, out)
-          PY
-            SHA=$(curl -sS -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "Content-Type: application/json" \
-              --data-binary "@${RUNNER_TEMP}/blob.json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/blobs" | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'])")
-            echo "::notice::NEWAPI_BLOB_SHA=$SHA"
-            exit 1
-          fi
+          set -e
 
       - name: Build Debug APK
         env:

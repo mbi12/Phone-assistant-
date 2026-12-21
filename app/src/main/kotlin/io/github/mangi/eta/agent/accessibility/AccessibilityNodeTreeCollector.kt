@@ -110,7 +110,7 @@ internal object AccessibilityNodeTreeCollector {
                 out += AgentAccessibilityService.IndexedNode(
                     index = out.size,
                     node = node,
-                    uniqueId = node.uniqueId.orEmpty(),
+                    uniqueId = node.safeUniqueId(),
                     windowId = node.windowId,
                     text = text,
                     desc = desc,

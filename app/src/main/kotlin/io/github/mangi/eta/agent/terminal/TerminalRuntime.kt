@@ -51,7 +51,18 @@ internal object TerminalRuntime {
     }
 
     val rootAvailable: Boolean get() = RootAccess.isGranted
-    val publicStorageGranted: Boolean get() = appContext != null && android.os.Environment.isExternalStorageManager()
+    val publicStorageGranted: Boolean
+        get() {
+            val ctx = appContext ?: return false
+            return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                android.os.Environment.isExternalStorageManager()
+            } else {
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    ctx,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+        }
     val nativeLibraryDir: File? get() = appContext?.applicationInfo?.nativeLibraryDir?.let(::File)
     val userWorkspacePath: String get() = appContext?.let {
         TerminalPrivateStorage.workspace(it.filesDir).absolutePath

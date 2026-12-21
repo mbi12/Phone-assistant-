@@ -90,7 +90,7 @@ internal data class ScrollTargetIdentity(
 ) {
     companion object {
         fun from(node: AccessibilityNodeInfo): ScrollTargetIdentity = ScrollTargetIdentity(
-            uniqueId = node.uniqueId.orEmpty(),
+            uniqueId = node.safeUniqueId(),
             viewId = node.viewIdResourceName.orEmpty(),
             className = node.className?.toString().orEmpty(),
             bounds = Rect().also(node::getBoundsInScreen),
@@ -288,7 +288,7 @@ internal object AccessibilityScrollHeuristics {
                 if (!node.isVisibleToUser) return
                 val bounds = node.boundsInScreenRect()
                 val key = buildString {
-                    append(node.uniqueId.orEmpty())
+                    append(node.safeUniqueId())
                     append('|')
                     append(node.className?.toString().orEmpty())
                     append('|')
@@ -299,7 +299,7 @@ internal object AccessibilityScrollHeuristics {
                     append(node.contentDescription?.toString().orEmpty().take(80))
                 }
                 if (
-                    node.uniqueId?.isNotBlank() == true ||
+                    node.safeUniqueId().isNotBlank() ||
                     node.viewIdResourceName?.isNotBlank() == true ||
                     node.text?.isNotBlank() == true ||
                     node.contentDescription?.isNotBlank() == true
