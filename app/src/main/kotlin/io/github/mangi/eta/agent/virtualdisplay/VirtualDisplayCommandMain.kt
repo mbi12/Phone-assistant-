@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.virtualdisplay
 
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
@@ -329,7 +330,12 @@ internal object VirtualDisplayCommandMain {
                 extras,
             ) as? Bundle ?: return null
             reply.classLoader = Surface::class.java.classLoader
-            reply.getParcelable(AccessibilityProtectionProtocol.EXTRA_SURFACE, Surface::class.java)
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                reply.getParcelable(AccessibilityProtectionProtocol.EXTRA_SURFACE, Surface::class.java)
+            } else {
+                reply.getParcelable(AccessibilityProtectionProtocol.EXTRA_SURFACE)
+            }
         } finally {
             runCatching {
                 iActivityManager.getMethod(

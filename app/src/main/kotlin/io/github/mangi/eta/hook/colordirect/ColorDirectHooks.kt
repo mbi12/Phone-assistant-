@@ -10,6 +10,7 @@ import io.github.mangi.eta.hook.system.CircleToSearchInvoker
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Parcelable
@@ -156,10 +157,16 @@ internal object ColorDirectHooks {
         if (startInfoClass != null && Parcelable::class.java.isAssignableFrom(startInfoClass)) {
             @Suppress("UNCHECKED_CAST")
             val typedStartInfoClass = startInfoClass as Class<Parcelable>
-            intent.getParcelableExtra(
-                ModuleConfig.COLOR_DIRECT_EXTRA_START_INFO,
-                typedStartInfoClass
-            )?.let { return it }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(
+                    ModuleConfig.COLOR_DIRECT_EXTRA_START_INFO,
+                    typedStartInfoClass
+                )?.let { return it }
+            } else {
+                intent.getParcelableExtra<Parcelable>(
+                    ModuleConfig.COLOR_DIRECT_EXTRA_START_INFO
+                )?.let { return it }
+            }
         }
 
         return runCatching {

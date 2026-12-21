@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
@@ -145,7 +146,12 @@ internal class AgentPersonalContextTools(private val context: Context) {
     }
 
     private fun appName(packageName: String): String = runCatching {
-        val info = context.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        @Suppress("DEPRECATION")
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        } else {
+            context.packageManager.getApplicationInfo(packageName, 0)
+        }
         context.packageManager.getApplicationLabel(info).toString()
     }.getOrDefault(packageName)
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.provider.Settings
 import android.view.Display
@@ -25,6 +26,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.core.view.WindowInsetsCompat
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
@@ -88,8 +90,8 @@ internal class AgentRuntimeOverlayHost(
     private var stageParams: WindowManager.LayoutParams? = null
     private var touchProxyParams: WindowManager.LayoutParams? = null
     private var resultCardParams: WindowManager.LayoutParams? = null
-    private var capsuleBack: Pair<OnBackInvokedDispatcher, OnBackInvokedCallback>? = null
-    private var resultCardBack: Pair<OnBackInvokedDispatcher, OnBackInvokedCallback>? = null
+    private var capsuleBack: Pair<Any, Any>? = null
+    private var resultCardBack: Pair<Any, Any>? = null
 
     private val dockStore = AgentOverlayDockStore(serviceContext)
     private var hasUserCustomizedDock = false
@@ -553,7 +555,12 @@ internal class AgentRuntimeOverlayHost(
 
     private fun installGlobalInsetsMonitor(fullScreenView: View) {
         fullScreenView.setOnApplyWindowInsetsListener { _, windowInsets ->
-            val imePx = windowInsets.getInsets(WindowInsets.Type.ime()).bottom.coerceAtLeast(0)
+            val imePx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                windowInsets.getInsets(WindowInsets.Type.ime()).bottom.coerceAtLeast(0)
+            } else {
+                WindowInsetsCompat.toWindowInsetsCompat(windowInsets, fullScreenView)
+                    .getInsets(WindowInsetsCompat.Type.ime()).bottom.coerceAtLeast(0)
+            }
             if (imePx != latestImeBottomPx) {
                 latestImeBottomPx = imePx
                 refreshViewportAndRelayout(animateShift = true)
@@ -733,6 +740,7 @@ internal class AgentRuntimeOverlayHost(
 
     private fun registerCapsuleBack(view: View) {
         unregisterCapsuleBack()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val dispatcher = view.findOnBackInvokedDispatcher() ?: return
         val callback = OnBackInvokedCallback { collapseCapsule() }
         dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
@@ -740,10 +748,14 @@ internal class AgentRuntimeOverlayHost(
     }
 
     private fun unregisterCapsuleBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            capsuleBack = null
+            return
+        }
         val (dispatcher, callback) = capsuleBack ?: return
         capsuleBack = null
         try {
-            dispatcher.unregisterOnBackInvokedCallback(callback)
+            (dispatcher as OnBackInvokedDispatcher).unregisterOnBackInvokedCallback(callback as OnBackInvokedCallback)
         } catch (_: RuntimeException) {
             // 窗口脱离期间系统可能已先行清理回调。
         }
@@ -751,6 +763,7 @@ internal class AgentRuntimeOverlayHost(
 
     private fun registerResultCardBack(view: View) {
         unregisterResultCardBack()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val dispatcher = view.findOnBackInvokedDispatcher() ?: run {
             AndroidAgentLogger.warn("Agent runtime result card back dispatcher unavailable")
             return
@@ -762,10 +775,14 @@ internal class AgentRuntimeOverlayHost(
     }
 
     private fun unregisterResultCardBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            resultCardBack = null
+            return
+        }
         val (dispatcher, callback) = resultCardBack ?: return
         resultCardBack = null
         try {
-            dispatcher.unregisterOnBackInvokedCallback(callback)
+            (dispatcher as OnBackInvokedDispatcher).unregisterOnBackInvokedCallback(callback as OnBackInvokedCallback)
         } catch (_: RuntimeException) {
             // 窗口脱离期间系统可能已先行清理回调。
         }
@@ -809,8 +826,12 @@ internal class AgentRuntimeOverlayHost(
             y = 0
             windowAnimations = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            setFitInsetsTypes(0)
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
     }
 
@@ -827,8 +848,12 @@ internal class AgentRuntimeOverlayHost(
             x = compact.x
             y = compact.y
             windowAnimations = 0
-            setFitInsetsTypes(0)
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
     }
 
@@ -836,6 +861,17 @@ internal class AgentRuntimeOverlayHost(
         val density = serviceContext.resources.displayMetrics.density.coerceAtLeast(1f)
         val wm = (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
             ?: windowManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val dm = serviceContext.resources.displayMetrics
+            return OverlayViewport(
+                widthPx = dm.widthPixels.coerceAtLeast(1),
+                heightPx = dm.heightPixels.coerceAtLeast(1),
+                safeTopPx = dpToPx(28),
+                safeBottomPx = dpToPx(24),
+                imeBottomPx = latestImeBottomPx,
+                density = density,
+            )
+        }
         val metrics = wm?.currentWindowMetrics
         if (metrics == null) {
             val dm = serviceContext.resources.displayMetrics
@@ -857,18 +893,40 @@ internal class AgentRuntimeOverlayHost(
 
     private fun buildViewportFromWindowInsets(
         windowInsets: WindowInsets,
-        bounds: Rect? = (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-            ?.currentWindowMetrics?.bounds,
+        bounds: Rect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                ?.currentWindowMetrics?.bounds
+        } else {
+            null
+        },
         density: Float = serviceContext.resources.displayMetrics.density.coerceAtLeast(1f),
     ): OverlayViewport {
         val dm = serviceContext.resources.displayMetrics
         val width = bounds?.width()?.takeIf { it > 0 } ?: dm.widthPixels.coerceAtLeast(1)
         val height = bounds?.height()?.takeIf { it > 0 } ?: dm.heightPixels.coerceAtLeast(1)
-        val sysBars = windowInsets.getInsetsIgnoringVisibility(
-            WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout(),
-        )
-        val navBars = windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
-        val ime = windowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        val sysBars = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout(),
+            )
+        } else {
+            val compat = WindowInsetsCompat.toWindowInsetsCompat(windowInsets)
+            compat.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout(),
+            ).let { android.graphics.Insets.of(it.left, it.top, it.right, it.bottom) }
+        }
+        val navBars = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        } else {
+            val compat = WindowInsetsCompat.toWindowInsetsCompat(windowInsets)
+            compat.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
+                .let { android.graphics.Insets.of(it.left, it.top, it.right, it.bottom) }
+        }
+        val ime = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        } else {
+            WindowInsetsCompat.toWindowInsetsCompat(windowInsets)
+                .getInsets(WindowInsetsCompat.Type.ime()).bottom
+        }
         val effectiveIme = max(latestImeBottomPx, ime).coerceAtLeast(0)
         return OverlayViewport(
             widthPx = width,
@@ -909,9 +967,17 @@ internal class AgentRuntimeOverlayHost(
         AgentAccessibilityService.current() ?: serviceContext
 
     private fun screenCornerRadii(): ScreenCornerRadii {
+        val fallback = dpToPx(FALLBACK_SCREEN_CORNER_DP).toFloat()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return ScreenCornerRadii(
+                topLeft = fallback,
+                topRight = fallback,
+                bottomRight = fallback,
+                bottomLeft = fallback,
+            )
+        }
         val display = (overlayContext().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
             ?.getDisplay(Display.DEFAULT_DISPLAY)
-        val fallback = dpToPx(FALLBACK_SCREEN_CORNER_DP).toFloat()
         fun radius(position: Int): Float =
             display?.getRoundedCorner(position)?.radius?.takeIf { it > 0 }?.toFloat() ?: fallback
         return ScreenCornerRadii(

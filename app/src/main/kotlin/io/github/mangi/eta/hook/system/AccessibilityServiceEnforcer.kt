@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
@@ -733,10 +734,15 @@ internal class AccessibilityServiceEnforcer(
     private fun isExpectedServiceValid(context: Context): Boolean {
         val directBootFlags = directBootFlags()
         val serviceInfo = try {
-            context.packageManager.getServiceInfo(
-                SERVICE_COMPONENT,
-                PackageManager.ComponentInfoFlags.of(directBootFlags.toLong()),
-            )
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getServiceInfo(
+                    SERVICE_COMPONENT,
+                    PackageManager.ComponentInfoFlags.of(directBootFlags.toLong()),
+                )
+            } else {
+                context.packageManager.getServiceInfo(SERVICE_COMPONENT, directBootFlags)
+            }
         } catch (_: PackageManager.NameNotFoundException) {
             return false
         } catch (failure: RuntimeException) {
@@ -760,10 +766,15 @@ internal class AccessibilityServiceEnforcer(
     ): Boolean {
         val directBootFlags = directBootFlags()
         val applicationInfo = try {
-            context.packageManager.getApplicationInfo(
-                APP_PACKAGE,
-                PackageManager.ApplicationInfoFlags.of(directBootFlags.toLong()),
-            )
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getApplicationInfo(
+                    APP_PACKAGE,
+                    PackageManager.ApplicationInfoFlags.of(directBootFlags.toLong()),
+                )
+            } else {
+                context.packageManager.getApplicationInfo(APP_PACKAGE, directBootFlags)
+            }
         } catch (_: PackageManager.NameNotFoundException) {
             return false
         } catch (failure: RuntimeException) {

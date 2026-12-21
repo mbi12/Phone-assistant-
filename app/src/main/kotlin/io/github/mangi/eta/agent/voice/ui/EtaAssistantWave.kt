@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -46,6 +47,10 @@ internal fun EtaAssistantWave(
     val context = LocalContext.current
     val currentLevel by rememberUpdatedState(level)
     val effect by produceState<EtaWaveEffect?>(null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            value = null
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
             try {
                 EtaWaveEffect(context)
@@ -107,7 +112,7 @@ internal fun EtaAssistantWave(
     ) {
         if (!entranceReachedBottom || !waveVisible || waveAlpha <= 0.005f) return@Canvas
         // 部分 ROM 在窗口切换时使用软件画布，RuntimeShader 只能提交到硬件画布。
-        if (!unavailable && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !unavailable && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
             effect?.let {
                 try {
                     it.update(elapsed, active, smoothedLevel, size.width, size.height)
@@ -122,6 +127,7 @@ internal fun EtaAssistantWave(
 }
 
 /** 只播放打包资源中的数值轨道，不执行资源里的脚本。 */
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class EtaWaveEffect(context: Context) {
     private val data = context.assets.open("assistant/wave.json").bufferedReader().use { JSONObject(it.readText()) }
     private val shader = RuntimeShader(context.assets.open("assistant/wave.agsl").bufferedReader().use { it.readText() })

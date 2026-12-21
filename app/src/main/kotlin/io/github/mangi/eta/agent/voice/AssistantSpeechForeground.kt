@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
@@ -50,7 +51,11 @@ internal class AssistantSpeechForeground(private val service: Service) {
             )
             .build()
         try {
-            service.startForeground(NOTIFICATION_ID, notification, type)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                service.startForeground(NOTIFICATION_ID, notification, type)
+            } else {
+                service.startForeground(NOTIFICATION_ID, notification)
+            }
         } catch (_: RuntimeException) {
             throw SpeechFailure(
                 SpeechErrorCode.PERMISSION,

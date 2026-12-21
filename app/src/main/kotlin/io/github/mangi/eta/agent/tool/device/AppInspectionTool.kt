@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import io.github.mangi.eta.agent.device.DeviceToolContract
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,9 +25,13 @@ internal class AppInspectionTool(private val context: Context) {
         }
         val manager = context.packageManager
         val info = try {
-            manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(
-                (PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS).toLong(),
-            ))
+            val flags = PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                manager.getPackageInfo(packageName, flags)
+            }
         } catch (_: PackageManager.NameNotFoundException) {
             val allVisible = context.checkSelfPermission(Manifest.permission.QUERY_ALL_PACKAGES) == PackageManager.PERMISSION_GRANTED
             return DeviceToolContract.failure(

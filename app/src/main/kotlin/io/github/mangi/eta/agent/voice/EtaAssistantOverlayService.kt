@@ -137,8 +137,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private var windowParams: WindowManager.LayoutParams? = null
     private var detachingWindowView: View? = null
     private val windowDetachCallbacks = mutableListOf<(Boolean) -> Unit>()
-    private var backInvokedDispatcher: OnBackInvokedDispatcher? = null
-    private var backInvokedCallback: OnBackInvokedCallback? = null
+    private var backInvokedDispatcher: Any? = null
+    private var backInvokedCallback: Any? = null
     private var runJob: Job? = null
     private var dismissalJob: Job? = null
     private var activeRunId: String? = null
@@ -438,9 +438,14 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.START
             dimAmount = 0f
-            setFitInsetsTypes(0)
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
             title = "EtaAssistantOverlay"
@@ -470,6 +475,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     private fun registerSystemBackCallback(view: View) {
         unregisterSystemBackCallback()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val dispatcher = view.findOnBackInvokedDispatcher()
         if (dispatcher == null) {
             AndroidAgentLogger.warn("Eta assistant overlay back dispatcher unavailable")
@@ -489,8 +495,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val callback = backInvokedCallback
         backInvokedDispatcher = null
         backInvokedCallback = null
-        if (dispatcher != null && callback != null) {
-            dispatcher.unregisterOnBackInvokedCallback(callback)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && dispatcher != null && callback != null) {
+            (dispatcher as OnBackInvokedDispatcher).unregisterOnBackInvokedCallback(callback as OnBackInvokedCallback)
         }
     }
 

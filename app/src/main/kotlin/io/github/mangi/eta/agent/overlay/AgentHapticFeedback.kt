@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.overlay
 
 import android.content.Context
+import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -40,18 +41,20 @@ internal object AgentHapticFeedback {
         ),
     }
 
+    @Suppress("DEPRECATION")
     fun perform(context: Context, type: Type) {
         if (!isSystemHapticEnabled(context)) return
-        val vibrator = context.getSystemService(VibratorManager::class.java)
-            ?.defaultVibrator
-            ?: return
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            context.getSystemService(Vibrator::class.java)
+        } ?: return
         if (!vibrator.hasVibrator()) return
 
         runCatching {
-            val supportsPrimitive = vibrator
-                .arePrimitivesSupported(type.primitiveId)
-                .firstOrNull() == true
-            val effect = if (supportsPrimitive) {
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                vibrator.arePrimitivesSupported(type.primitiveId).firstOrNull() == true
+            ) {
                 VibrationEffect.startComposition()
                     .addPrimitive(type.primitiveId, type.primitiveScale)
                     .compose()

@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.Shader
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.view.Display
 import android.view.RoundedCorner
 import androidx.compose.animation.core.CubicBezierEasing
@@ -91,6 +92,9 @@ private fun rememberBottomCornerRadiiPx(): Pair<Float, Float> {
     val context = LocalContext.current
     val fallbackPx = with(LocalDensity.current) { 36.dp.toPx() }
     return remember(context, fallbackPx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return@remember fallbackPx to fallbackPx
+        }
         val display = (context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
             ?.getDisplay(Display.DEFAULT_DISPLAY)
         val bottomLeft = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)

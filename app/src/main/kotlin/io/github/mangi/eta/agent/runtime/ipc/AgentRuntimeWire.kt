@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Binder
 import android.os.Bundle
+import androidx.core.os.BundleCompat
 import android.os.Message
 import android.os.Messenger
 import android.os.Parcel
@@ -417,8 +418,8 @@ internal object AgentRuntimeWire {
     fun incomingRunRequestFromBundle(bundle: Bundle): IncomingRunRequest {
         val images = mutableListOf<WireImage>()
         try {
-            bundle.getParcelableArrayList(KEY_IMAGES, Bundle::class.java).orEmpty().forEach { image ->
-                val descriptor = image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)
+            BundleCompat.getParcelableArrayList(bundle, KEY_IMAGES, Bundle::class.java).orEmpty().forEach { image ->
+                val descriptor = BundleCompat.getParcelable(image, KEY_IMAGE_FD, ParcelFileDescriptor::class.java)
                 val reference = image.getString(KEY_IMAGE_URL)
                     ?: image.getString(KEY_DATA_URL) // 兼容升级前仍内联 data URL 的入口进程。
                 require((reference == null) xor (descriptor == null)) {
@@ -473,12 +474,12 @@ internal object AgentRuntimeWire {
 
     private fun duplicateImageDescriptorsForLocalSend(bundle: Bundle): Bundle {
         val copy = Bundle(bundle)
-        val images = bundle.getParcelableArrayList(KEY_IMAGES, Bundle::class.java) ?: return copy
+        val images = BundleCompat.getParcelableArrayList(bundle, KEY_IMAGES, Bundle::class.java) ?: return copy
         val copiedImages = ArrayList<Bundle>(images.size)
         try {
             images.forEach { image ->
                 val imageCopy = Bundle(image)
-                image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.let { fd ->
+                BundleCompat.getParcelable(image, KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.let { fd ->
                     imageCopy.putParcelable(KEY_IMAGE_FD, fd.dup())
                 }
                 copiedImages += imageCopy
@@ -487,7 +488,7 @@ internal object AgentRuntimeWire {
             return copy
         } catch (throwable: Throwable) {
             copiedImages.forEach { image ->
-                runCatching { image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close() }
+                runCatching { BundleCompat.getParcelable(image, KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close() }
             }
             throw throwable
         }
@@ -497,8 +498,8 @@ internal object AgentRuntimeWire {
     fun closeImageDescriptors(bundle: Bundle?) {
         bundle?.let(AgentWireText::close)
         runCatching {
-            bundle?.getParcelableArrayList(KEY_IMAGES, Bundle::class.java).orEmpty().forEach { image ->
-                image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close()
+            bundle?.let { BundleCompat.getParcelableArrayList(it, KEY_IMAGES, Bundle::class.java) }.orEmpty().forEach { image ->
+                BundleCompat.getParcelable(image, KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close()
             }
         }
     }
