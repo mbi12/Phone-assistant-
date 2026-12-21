@@ -321,4 +321,7 @@
   <string name="chat_sources_sheet_title">Sources (%1$d)</string>
   <string name="chat_sources_open_desc">Open in browser</string>
   <string name="chat_sources_open_failed">Unable to open link</string>
+  <string name="assistant_widget_description">Home screen bar for quick chat, voice, and the floating assistant bubble.</string>
+  <string name="shortcut_quick_ask">Quick Ask</string>
+  <string name="shortcut_quick_voice">Voice</string>
 </resources>

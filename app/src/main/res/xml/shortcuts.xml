@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_ask"
+        android:enabled="true"
+        android:icon="@drawable/ic_assistant_sparkle"
+        android:shortcutShortLabel="@string/shortcut_quick_ask">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.mangi.eta"
+            android:targetClass="io.github.mangi.eta.home.QuickAssistantActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_voice"
+        android:enabled="true"
+        android:icon="@drawable/ic_assistant_mic"
+        android:shortcutShortLabel="@string/shortcut_quick_voice">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.mangi.eta"
+            android:targetClass="io.github.mangi.eta.home.QuickAssistantActivity">
+            <extra android:name="start_voice" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

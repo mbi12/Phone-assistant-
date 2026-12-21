@@ -493,7 +493,7 @@ internal class DetachedTaskSupervisor(
             }
             builder.redirectErrorStream(true).start()
         }.getOrElse {
-            return OneShotShellResult(-1, ByteArray(0), (it.message ?: "无法启动进程").toByteArray())
+            return OneShotShellResult(-1, ByteArray(0), (it.message ?: "Unable to start process").toByteArray())
         }
         val output = ByteArrayOutputCollector()
         val reader = thread(name = "agent-daemon-launch-reader", isDaemon = true) {
