@@ -1,0 +1,46 @@
+name: Stage Built APK
+
+on:
+  push:
+    branches:
+      - arena/78b440b7-phone-assistant
+    paths:
+      - .github/workflows/stage-apk.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact and create git blob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -sSfL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -o "$RUNNER_TEMP/artifact.zip" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/17421555385/zip"
+          unzip -oq "$RUNNER_TEMP/artifact.zip" -d "$RUNNER_TEMP/apk"
+          APK_PATH=$(find "$RUNNER_TEMP/apk" -name "*.apk" | head -n 1)
+          APK_SIZE=$(stat -c%s "$APK_PATH")
+          APK_NAME=$(basename "$APK_PATH")
+          python3 -c "import base64,json,sys; json.dump({'content':base64.b64encode(open(sys.argv[1],'rb').read()).decode(),'encoding':'base64'},open(sys.argv[2],'w'))" "$APK_PATH" "$RUNNER_TEMP/blob.json"
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            --data-binary "@${RUNNER_TEMP}/blob.json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/blobs")
+          CODE=$(echo "$RESP" | tail -n 1)
+          BODY=$(echo "$RESP" | sed '$d')
+          SHA=$(echo "$BODY" | python3 -c "import sys,json; print(json.load(sys.stdin).get('sha',''))" 2>/dev/null || echo "")
+          echo "::notice::BLOB_HTTP=$CODE BLOB_SHA=$SHA APK_SIZE=$APK_SIZE APK_NAME=$APK_NAME"
+          if [[ "$CODE" != "201" ]]; then
+            echo "::error::Blob upload failed: $BODY"
+            exit 1
+          fi
