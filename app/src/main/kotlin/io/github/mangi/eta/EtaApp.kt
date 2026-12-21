@@ -28,16 +28,26 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         fun onServiceStateChanged(service: XposedService?)
     }
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        CrashGuard.install(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
-        AppStrings.init(this)
-        Prefs.initLocal(this)
-        if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
-            return
+        CrashGuard.install(this)
+        try {
+            AppStrings.init(this)
+            Prefs.initLocal(this)
+            if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
+                return
+            }
+            container = AppContainer(this).also(AppContainer::initialize)
+            McpServerHostSettingsRepository.init(this)
+            XposedServiceHelper.registerListener(this)
+        } catch (t: Throwable) {
+            CrashGuard.recordAndLaunch(this, "EtaApp.onCreate", t)
         }
-        container = AppContainer(this).also(AppContainer::initialize)
-        McpServerHostSettingsRepository.init(this)
-        XposedServiceHelper.registerListener(this)
     }
 
     override fun onTrimMemory(level: Int) {

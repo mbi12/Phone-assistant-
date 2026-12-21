@@ -41,89 +41,98 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AndroidAgentLogger.info("Agent UI created: task=$taskId restored=${savedInstanceState != null}")
-        var contentReady = false
-        installStartupSplash { contentReady }
-        clearLegacyApplicationNightModeOverride()
-        enableEdgeToEdge()
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                AgentRuntimeService.keepScreenOn.collect { enabled ->
-                    if (enabled) window.addFlags(FLAG_KEEP_SCREEN_ON) else window.clearFlags(FLAG_KEEP_SCREEN_ON)
-                }
-            }
-        }
-        launchRequests = MainActivityLaunchRequests.restore(savedInstanceState, intent)
-        lifecycleScope.launch {
-            val initialAppearance = AppearanceSettingsRepository.settings()
-            appliedPredictiveBackEnabled = initialAppearance.predictiveBackEnabled
-            setContent {
-                val appearance by AppearanceSettingsRepository.settingsFlow()
-                    .collectAsStateWithLifecycle(initialValue = initialAppearance)
-
-                LaunchedEffect(appearance.predictiveBackEnabled) {
-                    val enabled = appearance.predictiveBackEnabled
-                    if (enabled != appliedPredictiveBackEnabled &&
-                        PredictiveBackController.apply(applicationInfo, enabled)
-                    ) {
-                        appliedPredictiveBackEnabled = enabled
-                        recreateWithoutTransition()
+        io.github.mangi.eta.CrashGuard.install(this)
+        try {
+            AndroidAgentLogger.info("Agent UI created: task=$taskId restored=${savedInstanceState != null}")
+            var contentReady = false
+            installStartupSplash { contentReady }
+            clearLegacyApplicationNightModeOverride()
+            enableEdgeToEdge()
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    AgentRuntimeService.keepScreenOn.collect { enabled ->
+                        if (enabled) window.addFlags(FLAG_KEEP_SCREEN_ON) else window.clearFlags(FLAG_KEEP_SCREEN_ON)
                     }
                 }
+            }
+            launchRequests = MainActivityLaunchRequests.restore(savedInstanceState, intent)
+            lifecycleScope.launch {
+                try {
+                    val initialAppearance = AppearanceSettingsRepository.settings()
+                    appliedPredictiveBackEnabled = initialAppearance.predictiveBackEnabled
+                    setContent {
+                        val appearance by AppearanceSettingsRepository.settingsFlow()
+                            .collectAsStateWithLifecycle(initialValue = initialAppearance)
 
-                AgentAppTheme(
-                    appearance = appearance,
-                    provideGlassHost = true,
-                    onResolvedDarkModeChange = ::updateSystemBars,
-                ) {
-                    AgentAppRoot(
-                        assistantConversationKey = launchRequests.assistantConversationKey,
-                        requestedConversationId = launchRequests.conversationId,
-                        onRequestedConversationOpened = {
-                            launchRequests = launchRequests.copy(conversationId = null)
-                            intent?.action = null
-                        },
-                        requestedArchivedConversation = launchRequests.archivedConversation,
-                        onArchivedConversationOpened = {
-                            launchRequests = launchRequests.copy(archivedConversation = null)
-                            intent?.action = null
-                        },
-                        requestedScheduledTaskId = launchRequests.scheduledTaskId,
-                        onScheduledTaskOpened = {
-                            launchRequests = launchRequests.copy(scheduledTaskId = null)
-                            intent?.action = null
-                        },
-                        sharedContent = launchRequests.sharedContent,
-                        onSharedContentAccepted = {
-                            launchRequests = launchRequests.copy(sharedContent = null)
-                            intent?.action = null
-                        },
-                        openSpeechSettings = launchRequests.speechSettings,
-                        openTerminal = launchRequests.terminal,
-                        openMcpServerHost = launchRequests.mcpServerHost,
-                        onTerminalOpened = {
-                            launchRequests = launchRequests.copy(terminal = false)
-                            intent?.action = null
-                        },
-                        onSpeechSettingsOpened = {
-                            launchRequests = launchRequests.copy(speechSettings = false)
-                            intent?.action = null
-                        },
-                        onMcpServerHostOpened = {
-                            launchRequests = launchRequests.copy(mcpServerHost = false)
-                            intent?.action = null
-                        },
-                        onAssistantConversationOpened = { opened ->
-                            launchRequests = launchRequests.copy(assistantConversationKey = null)
-                            intent?.action = null
-                            if (opened) {
-                                EtaAssistantOverlayService.notifyHandoffReady(this@MainActivity)
+                        LaunchedEffect(appearance.predictiveBackEnabled) {
+                            val enabled = appearance.predictiveBackEnabled
+                            if (enabled != appliedPredictiveBackEnabled &&
+                                PredictiveBackController.apply(applicationInfo, enabled)
+                            ) {
+                                appliedPredictiveBackEnabled = enabled
+                                recreateWithoutTransition()
                             }
-                        },
-                    )
+                        }
+
+                        AgentAppTheme(
+                            appearance = appearance,
+                            provideGlassHost = true,
+                            onResolvedDarkModeChange = ::updateSystemBars,
+                        ) {
+                            AgentAppRoot(
+                                assistantConversationKey = launchRequests.assistantConversationKey,
+                                requestedConversationId = launchRequests.conversationId,
+                                onRequestedConversationOpened = {
+                                    launchRequests = launchRequests.copy(conversationId = null)
+                                    intent?.action = null
+                                },
+                                requestedArchivedConversation = launchRequests.archivedConversation,
+                                onArchivedConversationOpened = {
+                                    launchRequests = launchRequests.copy(archivedConversation = null)
+                                    intent?.action = null
+                                },
+                                requestedScheduledTaskId = launchRequests.scheduledTaskId,
+                                onScheduledTaskOpened = {
+                                    launchRequests = launchRequests.copy(scheduledTaskId = null)
+                                    intent?.action = null
+                                },
+                                sharedContent = launchRequests.sharedContent,
+                                onSharedContentAccepted = {
+                                    launchRequests = launchRequests.copy(sharedContent = null)
+                                    intent?.action = null
+                                },
+                                openSpeechSettings = launchRequests.speechSettings,
+                                openTerminal = launchRequests.terminal,
+                                openMcpServerHost = launchRequests.mcpServerHost,
+                                onTerminalOpened = {
+                                    launchRequests = launchRequests.copy(terminal = false)
+                                    intent?.action = null
+                                },
+                                onSpeechSettingsOpened = {
+                                    launchRequests = launchRequests.copy(speechSettings = false)
+                                    intent?.action = null
+                                },
+                                onMcpServerHostOpened = {
+                                    launchRequests = launchRequests.copy(mcpServerHost = false)
+                                    intent?.action = null
+                                },
+                                onAssistantConversationOpened = { opened ->
+                                    launchRequests = launchRequests.copy(assistantConversationKey = null)
+                                    intent?.action = null
+                                    if (opened) {
+                                        EtaAssistantOverlayService.notifyHandoffReady(this@MainActivity)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    contentReady = true
+                } catch (t: Throwable) {
+                    io.github.mangi.eta.CrashGuard.showAndFinish(this@MainActivity, "MainActivity.launch", t)
                 }
             }
-            contentReady = true
+        } catch (t: Throwable) {
+            io.github.mangi.eta.CrashGuard.showAndFinish(this, "MainActivity.onCreate", t)
         }
     }
 

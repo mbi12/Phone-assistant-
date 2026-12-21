@@ -69,6 +69,12 @@
         android:roundIcon="@mipmap/ic_launcher_round">
 
         <activity
+            android:name=".CrashReporterActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
