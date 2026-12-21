@@ -1,56 +1,72 @@
 package io.github.mangi.eta.home
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
-import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import android.util.AttributeSet
-import android.view.Gravity
+import android.view.Choreographer
 import android.view.HapticFeedbackConstants
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
-import android.widget.FrameLayout
-import android.widget.ImageView
-import androidx.annotation.DrawableRes
+import android.view.View
 import io.github.mangi.eta.R
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Animated interactive companion character view.
- * Plays frame-based expressions (blink, wave swing, talk lip-sync, wink peace,
- * heart hands, thinking, signature pose) combined with continuous breathing motion,
- * spring bounces, tilt sway, and floating heart/sparkle particles.
+ * Hardware-accelerated 60 FPS 2D bone-rigged companion view ported directly from
+ * companion-rigged.html.
+ *
+ * All joints (hips, torso, neck/head, L/R shoulder, elbow, wrist) rotate continuously
+ * with damped spring physics and zero double-arm crossfade ghosting. Supports
+ * real-time 2-bone Inverse Kinematics so users can grab and wave either hand directly.
  */
 class CompanionCharacterView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
-) : FrameLayout(context, attrs, defStyleAttr) {
+) : View(context, attrs, defStyleAttr), Choreographer.FrameCallback {
 
-    enum class Pose(@DrawableRes val resId: Int) {
-        IDLE_OPEN(R.drawable.companion_idle_open),
-        IDLE_BLINK(R.drawable.companion_idle_blink),
-        TALK_OPEN(R.drawable.companion_talk_open),
-        WAVE_OUT(R.drawable.companion_wave_1),
-        WAVE_IN(R.drawable.companion_wave_in),
-        PEACE_WINK(R.drawable.companion_peace_wink),
-        THINKING(R.drawable.companion_thinking),
-        HEART_HANDS(R.drawable.companion_heart_hands),
-        SIG_POSE(R.drawable.companion_sig_pose),
+    enum class Action {
+        IDLE, WAVE, CHEER, SHRUG, TALK, THINK, HEADPAT
     }
 
-    private data class Particle(
+    enum class HeadFace {
+        OPEN, BLINK_HALF, BLINK_CLOSED, TALK_HALF, TALK_OPEN
+    }
+
+    private class Spring(
+        var v: Float,
+        var target: Float = v,
+        var k: Float = 120f,
+        var d: Float = 14f,
+    ) {
+        var vel: Float = 0f
+
+        fun step(dt: Float): Float {
+            val a = (target - v) * k
+            vel = (vel + a * dt) * exp((-d * dt).toDouble()).toFloat()
+            v += vel * dt
+            return v
+        }
+
+        fun impulse(dv: Float) {
+            vel += dv
+        }
+    }
+
+    private class Particle(
         var x: Float,
         var y: Float,
         var vx: Float,
@@ -58,399 +74,741 @@ class CompanionCharacterView @JvmOverloads constructor(
         var size: Float,
         var life: Float,
         var maxLife: Float,
+        var phase: Float,
         var isHeart: Boolean,
         var color: Int,
-        var phase: Float,
     )
 
-    private val imageView = ImageView(context).apply {
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        adjustViewBounds = true
-        setImageResource(Pose.IDLE_OPEN.resId)
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    // Exact pivot coordinates in 480x640 rig space (identical to companion-rigged.html)
+    private val rigW = 480f
+    private val rigH = 640f
+    private val hipX = 238f
+    private val hipY = 585f
+    private val neckX = 232f
+    private val neckY = 196f
+
+    private val rShX = 336f
+    private val rShY = 294f
+    private val rElX = 362f
+    private val rElY = 407f
+    private val rWrX = 412f
+    private val rWrY = 535f
+
+    private val lShX = 120f
+    private val lShY = 296f
+    private val lElX = 106f
+    private val lElY = 407f
+    private val lWrX = 69f
+    private val lWrY = 535f
+
+    private val rL1 = hypot((rElX - rShX).toDouble(), (rElY - rShY).toDouble()).toFloat()
+    private val rL2 = hypot((rWrX - rElX).toDouble(), (rWrY - rElY).toDouble()).toFloat()
+    private val lL1 = hypot((lElX - lShX).toDouble(), (lElY - lShY).toDouble()).toFloat()
+    private val lL2 = hypot((lWrX - lElX).toDouble(), (lWrY - lElY).toDouble()).toFloat()
+
+    private val rRestU = atan2((rElY - rShY).toDouble(), (rElX - rShX).toDouble()).toFloat()
+    private val rRestF = atan2((rWrY - rElY).toDouble(), (rWrX - rElX).toDouble()).toFloat()
+    private val lRestU = atan2((lElY - lShY).toDouble(), (lElX - lShX).toDouble()).toFloat()
+    private val lRestF = atan2((lWrY - lElY).toDouble(), (lWrX - lElX).toDouble()).toFloat()
+
+    // Decoded bitmaps (all 480x640, loaded once with scaled=false for exact coordinate alignment)
+    private val opts = BitmapFactory.Options().apply { inScaled = false }
+    private var torsoBmp: Bitmap? = null
+    private var headOpenBmp: Bitmap? = null
+    private var headBlinkHalfBmp: Bitmap? = null
+    private var headBlinkClosedBmp: Bitmap? = null
+    private var headTalkHalfBmp: Bitmap? = null
+    private var headTalkOpenBmp: Bitmap? = null
+    private var rUpperBmp: Bitmap? = null
+    private var rForeBmp: Bitmap? = null
+    private var rHandBmp: Bitmap? = null
+    private var lUpperBmp: Bitmap? = null
+    private var lForeBmp: Bitmap? = null
+    private var lHandBmp: Bitmap? = null
+
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val skinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E47F39")
+        style = Paint.Style.FILL
     }
+    private val boneLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#00FFCC")
+        strokeWidth = 3f
+        style = Paint.Style.STROKE
+    }
+    private val boneDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val particlePath = Path()
 
-    private val handler = Handler(Looper.getMainLooper())
-    private val particles = mutableListOf<Particle>()
-    private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val heartPath = Path()
+    // Damped springs
+    private val bodyX = Spring(0f, k = 48f, d = 9f)
+    private val bodyY = Spring(0f, k = 120f, d = 14f)
+    private val bodyRot = Spring(0f, k = 52f, d = 10f)
+    private val headRot = Spring(0f, k = 62f, d = 10f)
+    private val headY = Spring(0f, k = 110f, d = 13f)
+    private val scaleY = Spring(1f, k = 180f, d = 15f)
+    private val scaleX = Spring(1f, k = 180f, d = 15f)
+    private val rUpper = Spring(0.18f, k = 95f, d = 11f)
+    private val rFore = Spring(-0.08f, k = 105f, d = 11f)
+    private val rHand = Spring(0f, k = 85f, d = 9f)
+    private val lUpper = Spring(-0.18f, k = 95f, d = 11f)
+    private val lFore = Spring(0.08f, k = 105f, d = 11f)
+    private val lHand = Spring(0f, k = 85f, d = 9f)
+    private val gazeX = Spring(0f, k = 38f, d = 9f)
+    private val gazeY = Spring(0f, k = 38f, d = 9f)
 
-    private var currentPose: Pose = Pose.IDLE_OPEN
-    private var isActionRunning = false
+    private var currentAction = Action.IDLE
+    private var headFace = HeadFace.OPEN
+    private var actTime = 0f
+    private var actDur = 0f
+    private var clock = 0f
+    private var lastFrameNanos = 0L
     private var isAttached = false
-    private var breathAnimator: ValueAnimator? = null
-    private var particleTickScheduled = false
-    private var lastFrameTimeMs = 0L
+    private var frameLoopActive = false
 
-    private val actionRunnables = mutableListOf<Runnable>()
+    private var blinkTimer = 2.6f
+    private var blinkElapsed = -1f
 
-    private val blinkRunnable = object : Runnable {
-        override fun run() {
-            if (!isAttached) return
-            if (!isActionRunning && currentPose == Pose.IDLE_OPEN) {
-                setPose(Pose.IDLE_BLINK)
-                postDelayedSafe(135L) {
-                    if (!isActionRunning && currentPose == Pose.IDLE_BLINK) {
-                        setPose(Pose.IDLE_OPEN)
-                    }
-                }
-            }
-            scheduleNextBlink()
-        }
-    }
+    // Direct 2-bone IK hand dragging
+    private var draggingSide: Char? = null // 'r' or 'l'
+    private var dragTargetX = 0f
+    private var dragTargetY = 0f
 
-    private val particleTicker = object : Runnable {
-        override fun run() {
-            particleTickScheduled = false
-            if (!isAttached || particles.isEmpty()) return
-            val now = SystemClock.uptimeMillis()
-            val dt = ((now - lastFrameTimeMs).coerceIn(8L, 48L)) / 1000f
-            lastFrameTimeMs = now
-            updateParticles(dt)
-            invalidate()
-            if (particles.isNotEmpty()) {
-                particleTickScheduled = true
-                handler.postDelayed(this, 16L)
-            }
-        }
-    }
+    // Last rendered view->rig transform and hand centers in view px
+    private var curScale = 1f
+    private var curTx = 0f
+    private var curTy = 0f
+    private var rHandViewX = 0f
+    private var rHandViewY = 0f
+    private var lHandViewX = 0f
+    private var lHandViewY = 0f
+
+    private var showBones = false
+    private val particles = mutableListOf<Particle>()
 
     init {
-        setWillNotDraw(false)
-        clipChildren = false
-        clipToPadding = false
-        val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        addView(imageView, lp)
+        loadBitmaps()
+    }
+
+    private fun loadBitmaps() {
+        val r = resources
+        torsoBmp = BitmapFactory.decodeResource(r, R.drawable.rig_torso_body, opts)
+        headOpenBmp = BitmapFactory.decodeResource(r, R.drawable.rig_head_idle_open, opts)
+        headBlinkHalfBmp = BitmapFactory.decodeResource(r, R.drawable.rig_head_blink_half, opts)
+        headBlinkClosedBmp = BitmapFactory.decodeResource(r, R.drawable.rig_head_idle_blink, opts)
+        headTalkHalfBmp = BitmapFactory.decodeResource(r, R.drawable.rig_head_talk_half, opts)
+        headTalkOpenBmp = BitmapFactory.decodeResource(r, R.drawable.rig_head_talk_open, opts)
+        rUpperBmp = BitmapFactory.decodeResource(r, R.drawable.rig_r_upper, opts)
+        rForeBmp = BitmapFactory.decodeResource(r, R.drawable.rig_r_fore, opts)
+        rHandBmp = BitmapFactory.decodeResource(r, R.drawable.rig_r_hand, opts)
+        lUpperBmp = BitmapFactory.decodeResource(r, R.drawable.rig_l_upper, opts)
+        lForeBmp = BitmapFactory.decodeResource(r, R.drawable.rig_l_fore, opts)
+        lHandBmp = BitmapFactory.decodeResource(r, R.drawable.rig_l_hand, opts)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         isAttached = true
-        imageView.post {
-            imageView.pivotX = imageView.width * 0.5f
-            imageView.pivotY = imageView.height.toFloat()
-        }
-        startBreathing()
-        scheduleNextBlink()
+        lastFrameNanos = 0L
+        startFrameLoop()
     }
 
     override fun onDetachedFromWindow() {
         isAttached = false
-        cancelAction()
-        handler.removeCallbacks(blinkRunnable)
-        handler.removeCallbacks(particleTicker)
-        particleTickScheduled = false
-        breathAnimator?.cancel()
-        breathAnimator = null
+        stopFrameLoop()
         particles.clear()
         super.onDetachedFromWindow()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        imageView.pivotX = w * 0.5f
-        imageView.pivotY = h.toFloat()
-    }
-
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        if (particles.isEmpty()) return
-        for (p in particles) {
-            val alpha = ((1f - p.life / p.maxLife).coerceIn(0f, 1f) * 255).toInt()
-            particlePaint.color = p.color
-            particlePaint.alpha = alpha
-            val drawX = p.x + sin((p.life * 6f + p.phase).toDouble()).toFloat() * (p.size * 0.45f)
-            if (p.isHeart) {
-                drawHeart(canvas, drawX, p.y, p.size)
-            } else {
-                drawSparkle(canvas, drawX, p.y, p.size)
-            }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE && isAttached) {
+            lastFrameNanos = 0L
+            startFrameLoop()
+        } else {
+            stopFrameLoop()
         }
     }
 
-    fun getCurrentPose(): Pose = currentPose
-
-    fun setDragTilt(angleDeg: Float) {
-        imageView.rotation = angleDeg.coerceIn(-16f, 16f)
+    private fun startFrameLoop() {
+        if (!frameLoopActive) {
+            frameLoopActive = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
     }
 
-    fun resetTiltAnimated() {
-        imageView.animate().rotation(0f).setDuration(240L).setInterpolator(OvershootInterpolator(1.6f)).start()
+    private fun stopFrameLoop() {
+        if (frameLoopActive) {
+            frameLoopActive = false
+            Choreographer.getInstance().removeFrameCallback(this)
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!frameLoopActive || !isAttached) return
+        val dt = if (lastFrameNanos == 0L) {
+            1f / 60f
+        } else {
+            ((frameTimeNanos - lastFrameNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
+        }
+        lastFrameNanos = frameTimeNanos
+        clock += dt
+        updateChoreography(clock, dt)
+        stepSprings(dt)
+        updateParticles(dt)
+        invalidate()
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    fun getCurrentAction(): Action = currentAction
+
+    fun setShowBones(show: Boolean) {
+        showBones = show
+        invalidate()
+    }
+
+    fun isShowingBones(): Boolean = showBones
+
+    fun setGaze(nx: Float, ny: Float) {
+        gazeX.target = nx.coerceIn(-1f, 1f)
+        gazeY.target = ny.coerceIn(-1f, 1f)
+    }
+
+    fun isDraggingHand(): Boolean = draggingSide != null
+
+    /**
+     * Checks if the touch point (in this View's local pixels) is close enough to either hand
+     * to grab and drag her arm directly using real-time 2-bone IK.
+     */
+    fun tryGrabHand(localX: Float, localY: Float, radiusDp: Float = 44f): Boolean {
+        val radiusPx = radiusDp * resources.displayMetrics.density
+        val dr = hypot((localX - rHandViewX).toDouble(), (localY - rHandViewY).toDouble()).toFloat()
+        val dl = hypot((localX - lHandViewX).toDouble(), (localY - lHandViewY).toDouble()).toFloat()
+        val best = min(dr, dl)
+        if (best <= radiusPx) {
+            draggingSide = if (dr <= dl) 'r' else 'l'
+            dragHandTo(localX, localY)
+            currentAction = Action.IDLE
+            headFace = HeadFace.OPEN
+            blinkElapsed = -1f
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            return true
+        }
+        return false
+    }
+
+    fun dragHandTo(localX: Float, localY: Float) {
+        if (curScale <= 0f) return
+        dragTargetX = (localX - curTx) / curScale
+        dragTargetY = (localY - curTy) / curScale
+    }
+
+    fun releaseHand() {
+        draggingSide = null
+    }
+
+    fun isHeadZone(localY: Float): Boolean {
+        if (curScale <= 0f) return localY < height * 0.34f
+        val rigLocalY = (localY - curTy) / curScale
+        return rigLocalY < 230f
     }
 
     fun playWave(haptic: Boolean = true) {
-        cancelAction()
-        isActionRunning = true
-        if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        spawnBurst(isHeart = false, count = 5, yRatio = 0.25f)
-        bounce(scaleX = 1.04f, scaleY = 0.96f, jumpDp = -10f)
-
-        val sequence = listOf(
-            0L to Pose.WAVE_OUT,
-            210L to Pose.WAVE_IN,
-            420L to Pose.WAVE_OUT,
-            630L to Pose.WAVE_IN,
-            840L to Pose.WAVE_OUT,
-            1050L to Pose.WAVE_IN,
-            1280L to Pose.WAVE_OUT,
-        )
-        sequence.forEachIndexed { idx, (delay, pose) ->
-            scheduleAction(delay) {
-                setPose(pose)
-                val targetRot = if (idx % 2 == 0) 2.6f else -2.2f
-                imageView.animate().rotation(targetRot).setDuration(190L).start()
-            }
-        }
-        scheduleAction(1680L) {
-            imageView.animate().rotation(0f).setDuration(220L).start()
-            returnToIdle()
-        }
+        startAction(Action.WAVE, 3.2f, haptic)
+        burst(isHeart = false, count = 5, xNorm = 0.78f, yNorm = 0.25f)
     }
 
-    fun playPeaceWink(haptic: Boolean = true) {
-        cancelAction()
-        isActionRunning = true
-        if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        setPose(Pose.PEACE_WINK)
-        spawnBurst(isHeart = false, count = 7, yRatio = 0.22f)
-        bounce(scaleX = 0.96f, scaleY = 1.05f, jumpDp = -12f)
-        imageView.animate().rotation(-3.5f).setDuration(200L).setInterpolator(OvershootInterpolator(1.8f)).start()
-        scheduleAction(2000L) {
-            imageView.animate().rotation(0f).setDuration(250L).start()
-            returnToIdle()
-        }
+    fun playCheer(haptic: Boolean = true) {
+        startAction(Action.CHEER, 2.6f, haptic)
+        burst(isHeart = false, count = 10, xNorm = 0.50f, yNorm = 0.16f)
+        bodyY.impulse(-160f)
+        scaleY.impulse(0.9f)
+        scaleX.impulse(-0.6f)
     }
 
-    fun playHeart(haptic: Boolean = true) {
-        cancelAction()
-        isActionRunning = true
-        if (haptic) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        setPose(Pose.HEART_HANDS)
-        spawnBurst(isHeart = true, count = 9, yRatio = 0.36f)
-        bounce(scaleX = 1.05f, scaleY = 1.05f, jumpDp = -8f)
-        scheduleAction(650L) {
-            spawnBurst(isHeart = true, count = 5, yRatio = 0.28f)
-        }
-        scheduleAction(2200L) {
-            returnToIdle()
-        }
+    fun playShrug(haptic: Boolean = true) {
+        startAction(Action.SHRUG, 2.2f, haptic)
     }
 
-    fun playSignaturePose(haptic: Boolean = true) {
-        cancelAction()
-        isActionRunning = true
-        if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        setPose(Pose.SIG_POSE)
-        spawnBurst(isHeart = false, count = 6, yRatio = 0.28f)
-        bounce(scaleX = 1.04f, scaleY = 0.97f, jumpDp = -9f)
-        imageView.animate().rotation(2.2f).setDuration(220L).start()
-        scheduleAction(2150L) {
-            imageView.animate().rotation(0f).setDuration(240L).start()
-            returnToIdle()
-        }
+    fun playTalk(durationMs: Long = 2600L, haptic: Boolean = false) {
+        startAction(Action.TALK, (durationMs / 1000f).coerceAtLeast(0.6f), haptic)
     }
 
-    fun playThinking(holdMs: Long = 2200L, haptic: Boolean = true) {
-        cancelAction()
-        isActionRunning = true
-        if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        setPose(Pose.THINKING)
-        imageView.animate().rotation(3.2f).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
-        if (holdMs > 0L) {
-            scheduleAction(holdMs) {
-                imageView.animate().rotation(0f).setDuration(240L).start()
-                returnToIdle()
-            }
-        }
-    }
-
-    fun playTalk(durationMs: Long = 1600L, haptic: Boolean = false) {
-        cancelAction()
-        isActionRunning = true
-        if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        var t = 0L
-        var open = true
-        while (t < durationMs) {
-            val useOpen = open
-            scheduleAction(t) {
-                setPose(if (useOpen) Pose.TALK_OPEN else Pose.IDLE_OPEN)
-                imageView.animate()
-                    .translationY(if (useOpen) -dp(3f) else 0f)
-                    .setDuration(110L)
-                    .start()
-            }
-            open = !open
-            t += if (useOpen) 165L else 125L
-        }
-        scheduleAction(durationMs + 40L) {
-            imageView.animate().translationY(0f).setDuration(150L).start()
-            returnToIdle()
-        }
+    fun playThinking(holdMs: Long = 2600L, haptic: Boolean = true) {
+        startAction(Action.THINK, if (holdMs <= 0L) 0f else holdMs / 1000f, haptic)
     }
 
     fun playHeadpat(haptic: Boolean = true) {
-        cancelAction()
-        isActionRunning = true
+        startAction(Action.HEADPAT, 2.3f, haptic)
+        burst(isHeart = true, count = 8, xNorm = 0.50f, yNorm = 0.16f)
+        scaleY.impulse(-0.6f)
+        scaleX.impulse(0.45f)
+    }
+
+    fun playRelax() {
+        currentAction = Action.IDLE
+        actTime = 0f
+        actDur = 0f
+        headFace = HeadFace.OPEN
+        blinkElapsed = -1f
+    }
+
+    fun spawnHeartBurst() {
+        burst(isHeart = true, count = 6, xNorm = 0.50f, yNorm = 0.16f)
+    }
+
+    private fun startAction(action: Action, durationSec: Float, haptic: Boolean) {
+        currentAction = action
+        actTime = 0f
+        actDur = durationSec
+        blinkElapsed = -1f
+        if (action != Action.HEADPAT) {
+            headFace = HeadFace.OPEN
+        }
         if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        setPose(Pose.IDLE_BLINK)
-        spawnBurst(isHeart = true, count = 6, yRatio = 0.14f)
-        ObjectAnimator.ofFloat(imageView, "rotation", 0f, -4f, 4f, -2.5f, 2f, 0f).apply {
-            duration = 680L
-            start()
-        }
-        bounce(scaleX = 1.05f, scaleY = 0.94f, jumpDp = 4f)
-        scheduleAction(900L) {
-            setPose(Pose.HEART_HANDS)
-            spawnBurst(isHeart = true, count = 4, yRatio = 0.30f)
-        }
-        scheduleAction(2000L) {
-            returnToIdle()
-        }
     }
 
-    fun playJumpWave() {
-        cancelAction()
-        isActionRunning = true
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        spawnBurst(isHeart = false, count = 8, yRatio = 0.2f)
-        ObjectAnimator.ofPropertyValuesHolder(
-            imageView,
-            PropertyValuesHolder.ofFloat("translationY", 0f, -dp(26f), dp(4f), -dp(8f), 0f),
-            PropertyValuesHolder.ofFloat("scaleY", 1f, 1.07f, 0.93f, 1.02f, 1f),
-            PropertyValuesHolder.ofFloat("scaleX", 1f, 0.95f, 1.06f, 0.99f, 1f),
-        ).apply {
-            duration = 650L
-            start()
-        }
-        setPose(Pose.WAVE_OUT)
-        scheduleAction(220L) { setPose(Pose.WAVE_IN) }
-        scheduleAction(440L) { setPose(Pose.WAVE_OUT) }
-        scheduleAction(660L) { setPose(Pose.PEACE_WINK) }
-        scheduleAction(1850L) { returnToIdle() }
-    }
+    private fun updateChoreography(t: Float, dt: Float) {
+        val breathe = sin((t * 1.85f).toDouble()).toFloat()
+        val sway = sin((t * 0.92f).toDouble()).toFloat()
+        val gx = gazeX.v
+        val gy = gazeY.v
 
-    fun spawnHeartBurst(yRatio: Float = 0.16f) {
-        spawnBurst(isHeart = true, count = 5, yRatio = yRatio)
-    }
+        // Base organic contrapposto idle
+        var bx = sway * 4.5f + gx * 9f
+        var by = -breathe * 3.0f + gy * 3f
+        var br = sway * 0.022f + gx * 0.045f
+        var hr = sin((t * 0.92f - 0.5f).toDouble()).toFloat() * 0.032f + gx * 0.11f
+        var hy = -breathe * 1.8f + gy * 4f
 
-    private fun setPose(pose: Pose) {
-        if (currentPose == pose) return
-        currentPose = pose
-        imageView.setImageResource(pose.resId)
-    }
+        var rU = 0.19f + sin((t * 1.85f - 0.4f).toDouble()).toFloat() * 0.028f - br * 0.6f
+        var rF = -0.11f + sin((t * 1.85f - 0.8f).toDouble()).toFloat() * 0.035f
+        var rH = sin((t * 1.85f - 1.2f).toDouble()).toFloat() * 0.06f
+        var lU = -0.19f - sin((t * 1.85f - 0.4f).toDouble()).toFloat() * 0.028f - br * 0.6f
+        var lF = 0.11f - sin((t * 1.85f - 0.8f).toDouble()).toFloat() * 0.035f
+        var lH = -sin((t * 1.85f - 1.2f).toDouble()).toFloat() * 0.06f
 
-    private fun returnToIdle() {
-        isActionRunning = false
-        setPose(Pose.IDLE_OPEN)
-    }
+        when (currentAction) {
+            Action.WAVE -> {
+                val p = actTime
+                val raise = when {
+                    p < 0.45f -> smooth01(p / 0.45f)
+                    p > 2.55f -> 1f - smooth01((p - 2.55f) / 0.65f)
+                    else -> 1f
+                }
+                val osc = if (p in 0.35f..2.65f) sin(((p - 0.35f) * 9.5f).toDouble()).toFloat() * raise else 0f
+                val lag = if (p in 0.35f..2.65f) sin(((p - 0.35f) * 9.5f - 0.85f).toDouble()).toFloat() * raise else 0f
+                rU = lerp(rU, -1.52f + osc * 0.06f, raise)
+                rF = lerp(rF, -1.32f + osc * 0.34f, raise)
+                rH = lerp(rH, -0.05f + lag * 0.36f, raise)
+                lU = lerp(lU, 0.14f, raise)
+                lF = lerp(lF, -0.35f, raise)
+                hr += raise * (-0.08f + osc * 0.03f)
+                br += raise * -0.035f
+                bx += raise * -6f
+            }
 
-    private fun cancelAction() {
-        actionRunnables.forEach { handler.removeCallbacks(it) }
-        actionRunnables.clear()
-        isActionRunning = false
-    }
+            Action.CHEER -> {
+                val p = actTime
+                val env = when {
+                    p < 0.35f -> smooth01(p / 0.35f)
+                    p > 2.0f -> 1f - smooth01((p - 2.0f) / 0.6f)
+                    else -> 1f
+                }
+                val vib = sin((p * 11f).toDouble()).toFloat() * env
+                rU = lerp(rU, -2.05f + vib * 0.09f, env)
+                rF = lerp(rF, -0.38f - vib * 0.12f, env)
+                rH = vib * 0.25f
+                lU = lerp(lU, 2.05f - vib * 0.09f, env)
+                lF = lerp(lF, 0.38f + vib * 0.12f, env)
+                lH = -vib * 0.25f
+                by += -abs(sin((p * 5.8f).toDouble()).toFloat()) * 12f * env
+                hr += sin((p * 5.5f).toDouble()).toFloat() * 0.06f * env
+            }
 
-    private fun scheduleAction(delayMs: Long, block: () -> Unit) {
-        val r = Runnable {
-            if (isAttached) block()
-        }
-        actionRunnables.add(r)
-        handler.postDelayed(r, delayMs)
-    }
+            Action.SHRUG -> {
+                val p = actTime
+                val env = when {
+                    p < 0.32f -> smooth01(p / 0.32f)
+                    p > 1.65f -> 1f - smooth01((p - 1.65f) / 0.55f)
+                    else -> 1f
+                }
+                rU = lerp(rU, -0.45f, env)
+                rF = lerp(rF, -1.65f, env)
+                rH = lerp(rH, 0.38f, env)
+                lU = lerp(lU, 0.45f, env)
+                lF = lerp(lF, 1.65f, env)
+                lH = lerp(lH, -0.38f, env)
+                by += -8f * env
+                hr += 0.11f * env
+                br += 0.03f * env
+            }
 
-    private fun postDelayedSafe(delayMs: Long, block: () -> Unit) {
-        handler.postDelayed({ if (isAttached) block() }, delayMs)
-    }
-
-    private fun scheduleNextBlink() {
-        handler.removeCallbacks(blinkRunnable)
-        val delay = Random.nextLong(2900L, 5200L)
-        handler.postDelayed(blinkRunnable, delay)
-    }
-
-    private fun startBreathing() {
-        breathAnimator?.cancel()
-        breathAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
-            duration = 3400L
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener { anim ->
-                if (!isAttached) return@addUpdateListener
-                val theta = anim.animatedValue as Float
-                val s = sin(theta.toDouble()).toFloat()
-                if (!isActionRunning) {
-                    imageView.scaleY = 1f + s * 0.015f
-                    imageView.scaleX = 1f - s * 0.006f
-                    imageView.translationY = -s * dp(2.2f)
+            Action.TALK -> {
+                val p = actTime
+                val endFade = if (actDur > 0.5f) actDur - 0.45f else 0.1f
+                val env = when {
+                    p < 0.25f -> smooth01(p / 0.25f)
+                    actDur > 0f && p > endFade -> 1f - smooth01((p - endFade) / 0.45f)
+                    else -> 1f
+                }
+                val g1 = sin((p * 4.4f).toDouble()).toFloat() * env
+                val g2 = sin((p * 3.1f + 1.1f).toDouble()).toFloat() * env
+                rU = lerp(rU, -0.32f + g1 * 0.12f, env)
+                rF = lerp(rF, -1.42f + g1 * 0.26f, env)
+                rH = g1 * 0.22f
+                lU = lerp(lU, 0.22f + g2 * 0.08f, env)
+                lF = lerp(lF, 0.95f + g2 * 0.22f, env)
+                lH = -g2 * 0.18f
+                hr += sin((p * 3.6f).toDouble()).toFloat() * 0.065f * env
+                hy += abs(sin((p * 5.2f).toDouble()).toFloat()) * 2.5f * env
+                val mouth = sin((p * 14.5f).toDouble()).toFloat() + sin((p * 9.3f).toDouble()).toFloat() * 0.5f
+                headFace = when {
+                    mouth > 0.45f -> HeadFace.TALK_OPEN
+                    mouth > -0.25f -> HeadFace.TALK_HALF
+                    else -> HeadFace.OPEN
                 }
             }
-            start()
+
+            Action.THINK -> {
+                val p = actTime
+                val env = when {
+                    p < 0.45f -> smooth01(p / 0.45f)
+                    actDur > 0f && p > actDur - 0.6f -> 1f - smooth01((p - (actDur - 0.6f)) / 0.6f)
+                    else -> 1f
+                }
+                rU = lerp(rU, -0.78f, env)
+                rF = lerp(rF, -2.02f, env)
+                rH = lerp(rH, 0.28f, env)
+                lU = lerp(lU, 0.12f, env)
+                lF = lerp(lF, 0.25f, env)
+                hr += 0.13f * env + sin((p * 2.1f).toDouble()).toFloat() * 0.025f * env
+                br += 0.04f * env
+            }
+
+            Action.HEADPAT -> {
+                val p = actTime
+                val env = when {
+                    p < 0.22f -> smooth01(p / 0.22f)
+                    p > 1.75f -> 1f - smooth01((p - 1.75f) / 0.55f)
+                    else -> 1f
+                }
+                val swayHead = sin((p * 8.5f).toDouble()).toFloat() * exp((-p * 0.9f).toDouble()).toFloat()
+                hr += swayHead * 0.16f
+                hy += 6f * env
+                by += 4f * env
+                br += swayHead * 0.045f
+                rU = lerp(rU, -0.02f, env)
+                rF = lerp(rF, -0.45f, env)
+                lU = lerp(lU, 0.02f, env)
+                lF = lerp(lF, 0.45f, env)
+                headFace = when {
+                    p < 0.08f -> HeadFace.BLINK_HALF
+                    p < 1.85f -> HeadFace.BLINK_CLOSED
+                    p < 1.98f -> HeadFace.BLINK_HALF
+                    else -> HeadFace.OPEN
+                }
+            }
+
+            Action.IDLE -> Unit
+        }
+
+        // Real-time 2-bone IK override when dragging either hand!
+        val side = draggingSide
+        if (side == 'r') {
+            val (u, f) = solveArmIK('r', dragTargetX, dragTargetY)
+            rU = u
+            rF = f
+            rH = sin((t * 6f).toDouble()).toFloat() * 0.08f
+            hr += 0.06f
+        } else if (side == 'l') {
+            val (u, f) = solveArmIK('l', dragTargetX, dragTargetY)
+            lU = u
+            lF = f
+            lH = -sin((t * 6f).toDouble()).toFloat() * 0.08f
+            hr -= 0.06f
+        }
+
+        bodyX.target = bx
+        bodyY.target = by
+        bodyRot.target = br
+        headRot.target = hr
+        headY.target = hy
+        rUpper.target = rU
+        rFore.target = rF
+        rHand.target = rH
+        lUpper.target = lU
+        lFore.target = lF
+        lHand.target = lH
+
+        if (currentAction != Action.IDLE) {
+            actTime += dt
+            if (actDur > 0f && actTime >= actDur) {
+                currentAction = Action.IDLE
+                headFace = HeadFace.OPEN
+            }
+        } else {
+            // Smooth 4-stage natural blink loop
+            if (blinkElapsed >= 0f) {
+                blinkElapsed += dt
+                headFace = when {
+                    blinkElapsed < 0.055f -> HeadFace.BLINK_HALF
+                    blinkElapsed < 0.155f -> HeadFace.BLINK_CLOSED
+                    blinkElapsed < 0.215f -> HeadFace.BLINK_HALF
+                    else -> {
+                        blinkElapsed = -1f
+                        HeadFace.OPEN
+                    }
+                }
+            } else {
+                blinkTimer -= dt
+                if (blinkTimer <= 0f) {
+                    blinkElapsed = 0f
+                    blinkTimer = 2.6f + Random.nextFloat() * 2.5f
+                }
+            }
         }
     }
 
-    private fun bounce(scaleX: Float, scaleY: Float, jumpDp: Float) {
-        imageView.animate().cancel()
-        imageView.animate()
-            .scaleX(scaleX)
-            .scaleY(scaleY)
-            .translationY(dp(jumpDp))
-            .setDuration(120L)
-            .setListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    imageView.animate()
-                        .setListener(null)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .translationY(0f)
-                        .setDuration(320L)
-                        .setInterpolator(OvershootInterpolator(2.1f))
-                        .start()
-                }
-            })
-            .start()
+    private fun solveArmIK(side: Char, targetX: Float, targetY: Float): Pair<Float, Float> {
+        val shX = if (side == 'r') rShX else lShX
+        val shY = if (side == 'r') rShY else lShY
+        val len1 = if (side == 'r') rL1 else lL1
+        val len2 = if (side == 'r') rL2 else lL2
+        val restU = if (side == 'r') rRestU else lRestU
+        val restF = if (side == 'r') rRestF else lRestF
+
+        val dx = targetX - shX
+        val dy = targetY - shY
+        val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceIn(24f, len1 + len2 - 2f)
+        val baseAngle = atan2(dy.toDouble(), dx.toDouble()).toFloat()
+        val cosA = ((len1 * len1 + dist * dist - len2 * len2) / (2f * len1 * dist)).coerceIn(-1f, 1f)
+        val angleA = acos(cosA.toDouble()).toFloat()
+        val bendDir = if (side == 'r') 1f else -1f
+        val upperAbs = baseAngle + bendDir * angleA
+        val cosB = ((len1 * len1 + len2 * len2 - dist * dist) / (2f * len1 * len2)).coerceIn(-1f, 1f)
+        val elbowBend = -bendDir * (PI.toFloat() - acos(cosB.toDouble()).toFloat())
+        val foreAbs = upperAbs + elbowBend
+
+        return wrapAngle(upperAbs - restU) to wrapAngle((foreAbs - upperAbs) - (restF - restU))
     }
 
-    private fun spawnBurst(isHeart: Boolean, count: Int, yRatio: Float) {
-        if (width <= 0 || height <= 0) return
-        val heartColors = intArrayOf(
-            Color.parseColor("#FF6FA9"),
-            Color.parseColor("#FF9EC7"),
-            Color.parseColor("#FF4F8B"),
-        )
-        val sparkleColors = intArrayOf(
-            Color.parseColor("#FFE066"),
-            Color.parseColor("#FFC4E1"),
-            Color.parseColor("#FFFFFF"),
-            Color.parseColor("#A78BFA"),
-        )
+    private fun wrapAngle(angle: Float): Float {
+        var a = angle
+        val twoPi = (PI * 2.0).toFloat()
+        while (a > PI.toFloat()) a -= twoPi
+        while (a < -PI.toFloat()) a += twoPi
+        return a
+    }
+
+    private fun stepSprings(dt: Float) {
+        bodyX.step(dt)
+        bodyY.step(dt)
+        bodyRot.step(dt)
+        headRot.step(dt)
+        headY.step(dt)
+        scaleY.step(dt)
+        scaleX.step(dt)
+        rUpper.step(dt)
+        rFore.step(dt)
+        rHand.step(dt)
+        lUpper.step(dt)
+        lFore.step(dt)
+        lHand.step(dt)
+        gazeX.step(dt)
+        gazeY.step(dt)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        // Generous margin so raised waving/cheering arms never clip!
+        val scale = min(h / 710f, w / 540f)
+        val tx = w * 0.5f - hipX * scale
+        val ty = h - (rigH - 12f) * scale
+        curScale = scale
+        curTx = tx
+        curTy = ty
+
+        val deg = (180.0 / PI).toFloat()
+
+        canvas.save()
+        canvas.translate(tx, ty)
+        canvas.scale(scale, scale)
+
+        // Hip contrapposto & subtle breathing
+        canvas.translate(hipX + bodyX.v, hipY + bodyY.v)
+        canvas.rotate(bodyRot.v * deg)
+        canvas.scale(scaleX.v, scaleY.v)
+        canvas.translate(-hipX, -hipY)
+
+        // Layer 1: Upper arms BEHIND white t-shirt sleeves (seamless cuffs!)
+        drawArmUpper(canvas, 'r', rUpper.v, deg)
+        drawArmUpper(canvas, 'l', lUpper.v, deg)
+
+        // Layer 2: Torso & sweatpants
+        torsoBmp?.let { canvas.drawBitmap(it, 0f, 0f, bmpPaint) }
+
+        // Layer 3: Forearms + hands IN FRONT with rounded skin joint caps
+        drawArmForeAndHand(canvas, 'r', rUpper.v, rFore.v, rHand.v, deg)
+        drawArmForeAndHand(canvas, 'l', lUpper.v, lFore.v, lHand.v, deg)
+
+        // Layer 4: Head pivoting cleanly around real neck joint
+        canvas.save()
+        canvas.translate(neckX, neckY + headY.v)
+        canvas.rotate(headRot.v * deg)
+        val headBmp = when (headFace) {
+            HeadFace.BLINK_HALF -> headBlinkHalfBmp
+            HeadFace.BLINK_CLOSED -> headBlinkClosedBmp
+            HeadFace.TALK_HALF -> headTalkHalfBmp
+            HeadFace.TALK_OPEN -> headTalkOpenBmp
+            HeadFace.OPEN -> headOpenBmp
+        } ?: headOpenBmp
+        headBmp?.let { canvas.drawBitmap(it, -neckX, -neckY, bmpPaint) }
+        if (showBones) {
+            boneLinePaint.color = Color.parseColor("#FF66AA")
+            canvas.drawLine(0f, 0f, 0f, -100f, boneLinePaint)
+            boneDotPaint.color = Color.parseColor("#FF66AA")
+            canvas.drawCircle(0f, 0f, 7f, boneDotPaint)
+        }
+        canvas.restore()
+
+        // Particles in rig space
+        drawParticles(canvas)
+
+        canvas.restore()
+    }
+
+    private fun drawArmUpper(canvas: Canvas, side: Char, upperAng: Float, deg: Float) {
+        val shX = if (side == 'r') rShX else lShX
+        val shY = if (side == 'r') rShY else lShY
+        val elX = if (side == 'r') rElX else lElX
+        val elY = if (side == 'r') rElY else lElY
+        val bmp = if (side == 'r') rUpperBmp else lUpperBmp
+
+        canvas.save()
+        canvas.translate(shX, shY)
+        canvas.rotate(upperAng * deg)
+        canvas.drawCircle(0f, 0f, 15f, skinPaint)
+        bmp?.let { canvas.drawBitmap(it, -shX, -shY, bmpPaint) }
+        if (showBones) {
+            boneLinePaint.color = Color.parseColor("#00FFCC")
+            canvas.drawLine(0f, 0f, elX - shX, elY - shY, boneLinePaint)
+            boneDotPaint.color = Color.parseColor("#FF4488")
+            canvas.drawCircle(0f, 0f, 6f, boneDotPaint)
+        }
+        canvas.restore()
+    }
+
+    private fun drawArmForeAndHand(
+        canvas: Canvas,
+        side: Char,
+        upperAng: Float,
+        foreAng: Float,
+        handAng: Float,
+        deg: Float,
+    ) {
+        val shX = if (side == 'r') rShX else lShX
+        val shY = if (side == 'r') rShY else lShY
+        val elX = if (side == 'r') rElX else lElX
+        val elY = if (side == 'r') rElY else lElY
+        val wrX = if (side == 'r') rWrX else lWrX
+        val wrY = if (side == 'r') rWrY else lWrY
+        val foreBmp = if (side == 'r') rForeBmp else lForeBmp
+        val handBmp = if (side == 'r') rHandBmp else lHandBmp
+
+        canvas.save()
+        canvas.translate(shX, shY)
+        canvas.rotate(upperAng * deg)
+        canvas.translate(elX - shX, elY - shY)
+        canvas.drawCircle(0f, 0f, 13.5f, skinPaint)
+        canvas.rotate(foreAng * deg)
+        foreBmp?.let { canvas.drawBitmap(it, -elX, -elY, bmpPaint) }
+
+        canvas.translate(wrX - elX, wrY - elY)
+        canvas.drawCircle(0f, 0f, 10.5f, skinPaint)
+        canvas.rotate(handAng * deg)
+        handBmp?.let { canvas.drawBitmap(it, -wrX, -wrY, bmpPaint) }
+
+        // Exact forward-kinematics palm position in View pixels (safe under HW acceleration!)
+        val uCos = cos(upperAng.toDouble()).toFloat()
+        val uSin = sin(upperAng.toDouble()).toFloat()
+        val fAng = upperAng + foreAng
+        val fCos = cos(fAng.toDouble()).toFloat()
+        val fSin = sin(fAng.toDouble()).toFloat()
+        val hAng = fAng + handAng
+        val hCos = cos(hAng.toDouble()).toFloat()
+        val hSin = sin(hAng.toDouble()).toFloat()
+        val elDx = elX - shX
+        val elDy = elY - shY
+        val wrDx = wrX - elX
+        val wrDy = wrY - elY
+        val palmRigX = shX + (elDx * uCos - elDy * uSin) + (wrDx * fCos - wrDy * fSin) - 38f * hSin
+        val palmRigY = shY + (elDx * uSin + elDy * uCos) + (wrDx * fSin + wrDy * fCos) + 38f * hCos
+        // Apply hip contrapposto transform + viewport scale/offset
+        val bCos = cos(bodyRot.v.toDouble()).toFloat()
+        val bSin = sin(bodyRot.v.toDouble()).toFloat()
+        val px = (palmRigX - hipX) * scaleX.v
+        val py = (palmRigY - hipY) * scaleY.v
+        val worldX = hipX + bodyX.v + (px * bCos - py * bSin)
+        val worldY = hipY + bodyY.v + (px * bSin + py * bCos)
+        val viewX = curTx + worldX * curScale
+        val viewY = curTy + worldY * curScale
+        if (side == 'r') {
+            rHandViewX = viewX
+            rHandViewY = viewY
+        } else {
+            lHandViewX = viewX
+            lHandViewY = viewY
+        }
+
+        if (showBones) {
+            boneDotPaint.color = Color.parseColor("#FFE066")
+            canvas.drawCircle(0f, 0f, 6f, boneDotPaint)
+            boneDotPaint.color = Color.argb(90, 0, 255, 204)
+            canvas.drawCircle(0f, 38f, 24f, boneDotPaint)
+        }
+        canvas.restore()
+    }
+
+    private fun burst(isHeart: Boolean, count: Int, xNorm: Float, yNorm: Float) {
+        val colors = if (isHeart) {
+            intArrayOf(
+                Color.parseColor("#FF5D9E"),
+                Color.parseColor("#FF94C2"),
+                Color.parseColor("#FF3B7C"),
+            )
+        } else {
+            intArrayOf(
+                Color.parseColor("#FFE066"),
+                Color.WHITE,
+                Color.parseColor("#FBCFE8"),
+                Color.parseColor("#C4B5FD"),
+            )
+        }
         repeat(count) {
-            val spreadX = (Random.nextFloat() - 0.5f) * width * 0.55f
-            val baseX = width * 0.5f + spreadX
-            val baseY = height * yRatio + (Random.nextFloat() - 0.5f) * height * 0.10f
-            val speedY = -(dp(42f) + Random.nextFloat() * dp(46f))
-            val speedX = (Random.nextFloat() - 0.5f) * dp(28f)
-            val size = if (isHeart) dp(7f) + Random.nextFloat() * dp(6f) else dp(5f) + Random.nextFloat() * dp(6f)
-            val color = if (isHeart) heartColors[Random.nextInt(heartColors.size)] else sparkleColors[Random.nextInt(sparkleColors.size)]
             particles.add(
                 Particle(
-                    x = baseX,
-                    y = baseY,
-                    vx = speedX,
-                    vy = speedY,
-                    size = size,
+                    x = rigW * xNorm + (Random.nextFloat() - 0.5f) * 95f,
+                    y = rigH * yNorm + (Random.nextFloat() - 0.5f) * 32f,
+                    vx = (Random.nextFloat() - 0.5f) * 44f,
+                    vy = -(48f + Random.nextFloat() * 64f),
+                    size = (if (isHeart) 10f else 7f) + Random.nextFloat() * 8f,
                     life = 0f,
-                    maxLife = 0.85f + Random.nextFloat() * 0.55f,
-                    isHeart = isHeart,
-                    color = color,
+                    maxLife = 0.95f + Random.nextFloat() * 0.55f,
                     phase = Random.nextFloat() * 6.28f,
+                    isHeart = isHeart,
+                    color = colors[Random.nextInt(colors.size)],
                 ),
             )
         }
-        if (!particleTickScheduled) {
-            lastFrameTimeMs = SystemClock.uptimeMillis()
-            particleTickScheduled = true
-            handler.post(particleTicker)
-        }
-        invalidate()
     }
 
     private fun updateParticles(dt: Float) {
@@ -463,33 +821,52 @@ class CompanionCharacterView @JvmOverloads constructor(
             } else {
                 p.x += p.vx * dt
                 p.y += p.vy * dt
-                p.vy *= 0.985f
+                p.vy *= 0.98f
             }
         }
     }
 
-    private fun drawHeart(canvas: Canvas, cx: Float, cy: Float, r: Float) {
-        heartPath.reset()
-        heartPath.moveTo(cx, cy + r * 0.65f)
-        heartPath.cubicTo(cx - r * 1.15f, cy - r * 0.05f, cx - r * 0.9f, cy - r * 1.05f, cx, cy - r * 0.35f)
-        heartPath.cubicTo(cx + r * 0.9f, cy - r * 1.05f, cx + r * 1.15f, cy - r * 0.05f, cx, cy + r * 0.65f)
-        heartPath.close()
-        canvas.drawPath(heartPath, particlePaint)
-    }
-
-    private fun drawSparkle(canvas: Canvas, cx: Float, cy: Float, r: Float) {
-        heartPath.reset()
-        val inner = r * 0.28f
-        for (i in 0 until 8) {
-            val angle = i * Math.PI / 4.0
-            val rad = if (i % 2 == 0) r else inner
-            val px = cx + (cos(angle) * rad).toFloat()
-            val py = cy + (sin(angle) * rad).toFloat()
-            if (i == 0) heartPath.moveTo(px, py) else heartPath.lineTo(px, py)
+    private fun drawParticles(canvas: Canvas) {
+        for (p in particles) {
+            val prog = (p.life / p.maxLife).coerceIn(0f, 1f)
+            val alpha = (sin((min(1f, prog * 4f) * PI / 2.0)).toFloat() * (1f - prog)).coerceIn(0f, 1f)
+            val wob = sin((p.life * 6f + p.phase).toDouble()).toFloat() * 7f
+            val cx = p.x + wob
+            val cy = p.y
+            val r = p.size
+            particlePaint.color = p.color
+            particlePaint.alpha = (alpha * 255).toInt()
+            particlePath.reset()
+            if (p.isHeart) {
+                particlePath.moveTo(cx, cy + r * 0.65f)
+                particlePath.cubicTo(
+                    cx - r * 1.15f, cy - r * 0.05f,
+                    cx - r * 0.9f, cy - r * 1.05f,
+                    cx, cy - r * 0.35f,
+                )
+                particlePath.cubicTo(
+                    cx + r * 0.9f, cy - r * 1.05f,
+                    cx + r * 1.15f, cy - r * 0.05f,
+                    cx, cy + r * 0.65f,
+                )
+            } else {
+                for (k in 0 until 8) {
+                    val ang = k * PI / 4.0
+                    val rad = if (k % 2 == 0) r else r * 0.28f
+                    val px = cx + (cos(ang) * rad).toFloat()
+                    val py = cy + (sin(ang) * rad).toFloat()
+                    if (k == 0) particlePath.moveTo(px, py) else particlePath.lineTo(px, py)
+                }
+            }
+            particlePath.close()
+            canvas.drawPath(particlePath, particlePaint)
         }
-        heartPath.close()
-        canvas.drawPath(heartPath, particlePaint)
     }
 
-    private fun dp(value: Float): Float = value * resources.displayMetrics.density
+    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    private fun smooth01(x: Float): Float {
+        val c = x.coerceIn(0f, 1f)
+        return c * c * (3f - 2f * c)
+    }
 }

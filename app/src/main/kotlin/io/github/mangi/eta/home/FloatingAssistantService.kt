@@ -33,14 +33,15 @@ import io.github.mangi.eta.R
 import kotlin.math.abs
 
 /**
- * Always-on interactive animated companion floating directly over the home screen
- * and apps (Android 10+ compatible, zero background box).
+ * Always-on 60 FPS bone-rigged interactive companion floating transparently
+ * over the home screen and apps (Android 10+ compatible).
  *
  * Gestures:
- *  - Tap her cap/head  -> headpat + floating hearts
- *  - Tap face/body     -> waves hello + speech caption
- *  - Double-tap        -> heart hands / peace wink / signature pose combo
- *  - Drag anywhere     -> smooth physics tilt + snaps softly to edge
+ *  - Grab either hand  -> drag & wave her arm directly with 2-bone IK
+ *  - Drag her body     -> move anywhere, snaps softly to edge
+ *  - Tap her cap/head  -> headpat sway + closed-eye smile + floating hearts
+ *  - Tap face/body     -> realistic smooth wave hello
+ *  - Double-tap        -> Cheer / Shrug / Talk combo
  *  - Long-press        -> attentive thinking pose + opens Quick Ask popup
  */
 class FloatingAssistantService : Service() {
@@ -128,7 +129,7 @@ class FloatingAssistantService : Service() {
             "Floating companion",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Keeps your animated companion interactive on your home screen."
+            description = "Keeps your bone-rigged companion interactive on your home screen."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -144,7 +145,7 @@ class FloatingAssistantService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Your companion is on screen")
-            .setContentText("Tap her to wave, double-tap for poses, long-press to ask.")
+            .setContentText("Grab her hand, tap to wave, or hold to ask.")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(PendingIntent.getActivity(this, 10, interactIntent, immutable))
@@ -154,9 +155,9 @@ class FloatingAssistantService : Service() {
     }
 
     private fun widthForMode(): Int = when (sizeMode) {
-        SIZE_SMALL -> dp(104)
-        SIZE_LARGE -> dp(188)
-        else -> dp(144)
+        SIZE_SMALL -> dp(122)
+        SIZE_LARGE -> dp(216)
+        else -> dp(164)
     }
 
     private fun heightForMode(): Int = (widthForMode() * 4) / 3
@@ -202,24 +203,24 @@ class FloatingAssistantService : Service() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                bottomMargin = dp(4)
+                bottomMargin = dp(2)
             }
             setOnClickListener { openQuickAssistant() }
         }
 
         val character = CompanionCharacterView(this).apply {
             layoutParams = LinearLayout.LayoutParams(charW, charH)
-            contentDescription = "Interactive assistant companion"
+            contentDescription = "Interactive rigged companion"
         }
 
         container.addView(speech)
         container.addView(character)
 
-        val totalW = maxOf(charW, dp(148))
+        val totalW = maxOf(charW, dp(164))
         val totalH = charH + speechReserve
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val defaultX = dm.widthPixels - totalW - edgeMargin
-        val defaultY = (dm.heightPixels * 0.44f).toInt()
+        val defaultY = (dm.heightPixels * 0.42f).toInt()
         val startX = prefs.getInt(KEY_X, defaultX).coerceIn(0, (dm.widthPixels - totalW).coerceAtLeast(0))
         val startY = prefs.getInt(KEY_Y, defaultY).coerceIn(dp(24), (dm.heightPixels - totalH - dp(24)).coerceAtLeast(dp(24)))
 
@@ -242,12 +243,12 @@ class FloatingAssistantService : Service() {
         var downRawX = 0f
         var downRawY = 0f
         var downLocalY = 0f
-        var lastRawX = 0f
         var moved = false
         var longPressTriggered = false
+        var grabbedHand = false
 
         val longPressRunnable = Runnable {
-            if (!moved) {
+            if (!moved && !grabbedHand) {
                 longPressTriggered = true
                 character.playThinking(holdMs = 1500L)
                 speakBrief("Listening...")
@@ -263,14 +264,22 @@ class FloatingAssistantService : Service() {
                     downRawX = event.rawX
                     downRawY = event.rawY
                     downLocalY = event.y
-                    lastRawX = event.rawX
                     moved = false
                     longPressTriggered = false
-                    handler.postDelayed(longPressRunnable, 480L)
+                    grabbedHand = character.tryGrabHand(event.x, event.y, radiusDp = 34f)
+                    if (grabbedHand) {
+                        speakBrief("Whoa! Wave my hand!")
+                    } else {
+                        handler.postDelayed(longPressRunnable, 480L)
+                    }
                     true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    if (grabbedHand) {
+                        character.dragHandTo(event.x, event.y)
+                        return@setOnTouchListener true
+                    }
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
                     if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
@@ -280,12 +289,10 @@ class FloatingAssistantService : Service() {
                     if (moved) {
                         val metrics = resources.displayMetrics
                         params.x = (initialX + dx.toInt())
-                            .coerceIn(-dp(16), (metrics.widthPixels - totalW + dp(16)).coerceAtLeast(0))
+                            .coerceIn(-dp(20), (metrics.widthPixels - totalW + dp(20)).coerceAtLeast(0))
                         params.y = (initialY + dy.toInt())
                             .coerceIn(dp(20), (metrics.heightPixels - totalH - dp(12)).coerceAtLeast(dp(20)))
-                        val vx = (event.rawX - lastRawX) * 0.45f
-                        character.setDragTilt(vx)
-                        lastRawX = event.rawX
+                        character.setGaze((dx / dp(80)).coerceIn(-1f, 1f), (dy / dp(80)).coerceIn(-1f, 1f))
                         runCatching { wm.updateViewLayout(container, params) }
                     }
                     true
@@ -293,23 +300,29 @@ class FloatingAssistantService : Service() {
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(longPressRunnable)
-                    character.resetTiltAnimated()
+                    character.setGaze(0f, 0f)
+                    if (grabbedHand) {
+                        grabbedHand = false
+                        character.releaseHand()
+                        speakBrief("Hehe, letting go!")
+                        return@setOnTouchListener true
+                    }
                     if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !longPressTriggered) {
                         val now = System.currentTimeMillis()
-                        if (now - lastTapMs < 290L) {
+                        if (now - lastTapMs < 280L) {
                             pendingSingleTap?.let { handler.removeCallbacks(it) }
                             pendingSingleTap = null
                             lastTapMs = 0L
                             handleDoubleTap(character)
                         } else {
                             lastTapMs = now
-                            val tappedHead = downLocalY < charH * 0.30f
+                            val tappedHead = character.isHeadZone(downLocalY)
                             val tapTask = Runnable {
                                 pendingSingleTap = null
                                 handleSingleTap(character, tappedHead)
                             }
                             pendingSingleTap = tapTask
-                            handler.postDelayed(tapTask, 260L)
+                            handler.postDelayed(tapTask, 250L)
                         }
                     } else if (moved) {
                         snapToEdge(wm, container, params, totalW, edgeMargin)
@@ -330,7 +343,7 @@ class FloatingAssistantService : Service() {
             character.postDelayed({
                 if (isRunning) {
                     character.playWave(haptic = false)
-                    speakBrief("Hi! Tap me!")
+                    speakBrief("Hi! Grab my hand!")
                 }
             }, 350L)
         }.onFailure {
@@ -351,16 +364,16 @@ class FloatingAssistantService : Service() {
     private fun handleDoubleTap(character: CompanionCharacterView) {
         when (comboIndex % 3) {
             0 -> {
-                character.playHeart()
-                speakBrief(HEART_LINES.random())
+                character.playCheer()
+                speakBrief("Woo! Let's go!")
             }
             1 -> {
-                character.playPeaceWink()
-                speakBrief("Gotchu!")
+                character.playShrug()
+                speakBrief("Hey, works for me!")
             }
             else -> {
-                character.playSignaturePose()
-                speakBrief("Vibe check!")
+                character.playTalk(2200L, haptic = true)
+                speakBrief("Hold me to ask anything!")
             }
         }
         comboIndex++
@@ -379,7 +392,7 @@ class FloatingAssistantService : Service() {
             }.start()
         }
         hideSpeechRunnable = hide
-        handler.postDelayed(hide, 2300L)
+        handler.postDelayed(hide, 2400L)
     }
 
     private fun snapToEdge(
@@ -452,19 +465,14 @@ class FloatingAssistantService : Service() {
 
         private val WAVE_LINES = listOf(
             "Hey! Need anything?",
-            "Hi! What's up?",
+            "Hi there!",
             "Right here!",
-            "Yo! Hold me to ask!",
+            "Hold me to ask!",
         )
         private val HEADPAT_LINES = listOf(
-            "Hehe, thanks!",
-            "Aww stop~",
-            "Okay that's nice!",
-        )
-        private val HEART_LINES = listOf(
-            "Love the energy!",
-            "Always got you!",
-            "You're the best!",
+            "Hehe, stop it~",
+            "Aww thanks!",
+            "Careful with my cap!",
         )
 
         @Volatile

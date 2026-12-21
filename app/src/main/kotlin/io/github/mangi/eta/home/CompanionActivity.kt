@@ -29,10 +29,10 @@ import io.github.mangi.eta.ui.MainActivity
 import kotlin.math.abs
 
 /**
- * Full-screen interactive animated companion room.
- * Supports tap zones (headpat vs wave vs pose), double-tap heart combo,
- * horizontal head-rubbing petting, swipe up jump-wave, swipe down Quick Ask,
- * swipe left/right pose cycling, long-press listening, plus quick gesture buttons.
+ * Full-screen interactive 60 FPS bone-rigged companion stage mirroring companion-rigged.html.
+ * Supports grabbing either hand directly (real-time 2-bone IK), rubbing/tapping her cap,
+ * double-tapping to cheer, swiping up/down, live cursor/finger tracking, Bones toggle,
+ * Dark/Pink/Light backdrops, and one-tap Float Home / Voice / Ask AI controls.
  */
 class CompanionActivity : Activity() {
 
@@ -41,13 +41,12 @@ class CompanionActivity : Activity() {
     private lateinit var speechBubble: TextView
     private lateinit var floatBtn: Button
     private lateinit var backdropBtn: Button
+    private lateinit var bonesBtn: Button
 
     private val handler = Handler(Looper.getMainLooper())
-    private var fadeCaptionRunnable: Runnable? = null
     private var lastTapTime = 0L
     private var pendingSingleTap: Runnable? = null
-    private var comboIndex = 0
-    private var darkBackdrop = true
+    private var bgIndex = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +54,7 @@ class CompanionActivity : Activity() {
         window?.apply {
             addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             statusBarColor = Color.TRANSPARENT
-            navigationBarColor = Color.parseColor("#E60D1020")
+            navigationBarColor = Color.parseColor("#E6090C17")
             @Suppress("DEPRECATION")
             decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
@@ -67,7 +66,7 @@ class CompanionActivity : Activity() {
         val mainCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), dp(42), dp(16), dp(18))
+            setPadding(dp(14), dp(42), dp(14), dp(16))
             clipChildren = false
             clipToPadding = false
         }
@@ -86,61 +85,73 @@ class CompanionActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titleText = TextView(this).apply {
-            text = "Your Companion"
+            text = "Live Rigged Companion"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
             typeface = Typeface.DEFAULT_BOLD
         }
         val subtitleText = TextView(this).apply {
-            text = "Tap, rub her head, double-tap or swipe!"
-            setTextColor(Color.parseColor("#C7CBE6"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            text = "Grab either hand with IK · Tap or rub her cap!"
+            setTextColor(Color.parseColor("#CFD4F2"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
         titleCol.addView(titleText)
         titleCol.addView(subtitleText)
 
-        backdropBtn = makePill("Light", dark = true) {
-            darkBackdrop = !darkBackdrop
-            applyBackdrop()
-            backdropBtn.text = if (darkBackdrop) "Light" else "Dark"
+        bonesBtn = makePill("Bones") {
+            val next = !character.isShowingBones()
+            character.setShowBones(next)
+            bonesBtn.setBackgroundResource(if (next) R.drawable.bg_assistant_orb else R.drawable.bg_quick_pill)
         }
-        val chatBtn = makePill("Chat", dark = true) {
+        backdropBtn = makePill("Dark") {
+            bgIndex = (bgIndex + 1) % 3
+            applyBackdrop()
+            backdropBtn.text = when (bgIndex) {
+                1 -> "Pink"
+                2 -> "Light"
+                else -> "Dark"
+            }
+        }
+        (backdropBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+
+        val chatBtn = makePill("Chat") {
             startActivity(
                 Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             )
         }
-        (chatBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(8)
+        (chatBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
 
         topBar.addView(titleCol)
+        topBar.addView(bonesBtn)
         topBar.addView(backdropBtn)
         topBar.addView(chatBtn)
         mainCol.addView(topBar)
 
         // Speech caption pill
         speechBubble = TextView(this).apply {
-            text = "Hey! I'm awake — tap me!"
+            text = "Grab my hand, tap my head, or click Wave!"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
             setBackgroundResource(R.drawable.bg_quick_card)
-            setPadding(dp(18), dp(10), dp(18), dp(10))
+            setPadding(dp(16), dp(9), dp(16), dp(9))
             gravity = Gravity.CENTER
             elevation = dp(4).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(14)
+                topMargin = dp(12)
             }
             setOnClickListener {
-                character.playTalk(1400L, haptic = true)
-                showCaption(CHAT_LINES.random())
+                character.playTalk(2600L, haptic = true)
+                showCaption("My head, hands, and body all move together!")
             }
         }
         mainCol.addView(speechBubble)
 
-        // Main interactive character stage
+        // Main interactive bone-rigged character stage
         character = CompanionCharacterView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -154,7 +165,7 @@ class CompanionActivity : Activity() {
         setupGestures(character)
         mainCol.addView(character)
 
-        // Gesture action chips row
+        // Bone-rigged action buttons
         val chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -168,43 +179,39 @@ class CompanionActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val gestureChips = listOf(
+        val actions = listOf(
             "Wave" to {
                 character.playWave()
                 showCaption(WAVE_LINES.random())
             },
-            "Peace" to {
-                character.playPeaceWink()
-                showCaption("Peace & good vibes!")
+            "Cheer" to {
+                character.playCheer()
+                showCaption("Woo! Let's go!")
             },
-            "Heart" to {
-                character.playHeart()
-                showCaption(HEART_LINES.random())
+            "Shrug" to {
+                character.playShrug()
+                showCaption("Hey, works for me!")
+            },
+            "Talk" to {
+                character.playTalk(2800L, haptic = true)
+                showCaption("My head, hands, and body all move together!")
+            },
+            "Think" to {
+                character.playThinking(2600L)
+                showCaption("Hmm... what should we do next?")
             },
             "Headpat" to {
                 character.playHeadpat()
                 showCaption(HEADPAT_LINES.random())
             },
-            "Pose" to {
-                character.playSignaturePose()
-                showCaption("That's the signature look!")
-            },
-            "Think" to {
-                character.playThinking(2400L)
-                showCaption("Hmm... what are we doing?")
-            },
-            "Talk" to {
-                character.playTalk(1700L, haptic = true)
-                showCaption(CHAT_LINES.random())
-            },
-            "Jump" to {
-                character.playJumpWave()
-                showCaption("Woo! Let's go!")
+            "Relax" to {
+                character.playRelax()
+                showCaption("Relaxed idle — grab either hand to move me!")
             },
         )
-        gestureChips.forEachIndexed { idx, (label, action) ->
-            val btn = makePill(label, dark = true) { action() }
-            if (idx > 0) (btn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(8)
+        actions.forEachIndexed { idx, (label, fn) ->
+            val btn = makePill(label) { fn() }
+            if (idx > 0) (btn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(7)
             chipRow.addView(btn)
         }
         chipScroll.addView(chipRow)
@@ -222,9 +229,9 @@ class CompanionActivity : Activity() {
             )
         }
 
-        val voiceBtn = makePill("Voice", dark = true) {
+        val voiceBtn = makePill("Voice") {
             if (Settings.canDrawOverlays(this)) {
-                character.playThinking(1600L)
+                character.playThinking(1800L)
                 showCaption("I'm listening...")
                 runCatching { EtaAssistantOverlayService.show(this, null) }
             } else {
@@ -232,14 +239,14 @@ class CompanionActivity : Activity() {
             }
         }
 
-        floatBtn = makePill(floatLabel(), dark = true) {
+        floatBtn = makePill(floatLabel()) {
             if (!Settings.canDrawOverlays(this)) {
                 requestOverlayPermission("Allow 'Display over other apps' so she can float on your home screen.")
             } else {
                 FloatingAssistantService.toggle(this)
                 floatBtn.text = floatLabel()
                 if (FloatingAssistantService.isRunning) {
-                    character.playJumpWave()
+                    character.playCheer()
                     showCaption("Yay! I'm on your home screen now!")
                 } else {
                     character.playWave()
@@ -281,8 +288,8 @@ class CompanionActivity : Activity() {
 
         character.postDelayed({
             character.playWave(haptic = false)
-            showCaption("Hey! Tap or swipe me!")
-        }, 280L)
+            showCaption("Hey! Grab my hand or tap me!")
+        }, 300L)
     }
 
     override fun onResume() {
@@ -293,7 +300,6 @@ class CompanionActivity : Activity() {
     }
 
     override fun onDestroy() {
-        fadeCaptionRunnable?.let { handler.removeCallbacks(it) }
         pendingSingleTap?.let { handler.removeCallbacks(it) }
         super.onDestroy()
     }
@@ -303,15 +309,15 @@ class CompanionActivity : Activity() {
         var downX = 0f
         var downY = 0f
         var lastX = 0f
-        var totalRubX = 0f
-        var lastRubBurstMs = 0L
+        var headRubReversals = 0
+        var lastDir = 0
+        var lastRubMs = 0L
         var moved = false
         var longPressed = false
-        var directionReversals = 0
-        var lastDir = 0
+        var grabbedHand = false
 
         val longPressTask = Runnable {
-            if (!moved) {
+            if (!moved && !grabbedHand) {
                 longPressed = true
                 target.playThinking(2600L)
                 showCaption("Hmm? What can I help with?")
@@ -319,64 +325,78 @@ class CompanionActivity : Activity() {
         }
 
         target.setOnTouchListener { view, event ->
-            val h = view.height.coerceAtLeast(1)
+            val w = view.width.coerceAtLeast(1).toFloat()
+            val h = view.height.coerceAtLeast(1).toFloat()
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.x
                     downY = event.y
                     lastX = event.x
-                    totalRubX = 0f
-                    directionReversals = 0
+                    headRubReversals = 0
                     lastDir = 0
                     moved = false
                     longPressed = false
-                    handler.postDelayed(longPressTask, 520L)
+                    target.setGaze((event.x / w - 0.5f) * 2f, (event.y / h - 0.5f) * 2f)
+
+                    grabbedHand = target.tryGrabHand(event.x, event.y, radiusDp = 46f)
+                    if (grabbedHand) {
+                        showCaption("Whoa! Move my hand around!")
+                    } else {
+                        handler.postDelayed(longPressTask, 520L)
+                    }
                     true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    target.setGaze((event.x / w - 0.5f) * 2f, (event.y / h - 0.5f) * 2f)
+                    if (grabbedHand) {
+                        target.dragHandTo(event.x, event.y)
+                        return@setOnTouchListener true
+                    }
+
                     val dx = event.x - downX
                     val dy = event.y - downY
-                    val stepX = event.x - lastX
+                    val sx = event.x - lastX
                     lastX = event.x
                     if (abs(dx) > dp(12) || abs(dy) > dp(12)) {
                         moved = true
                         handler.removeCallbacks(longPressTask)
                     }
-                    // Detect petting rub across her cap/head (top 30%)
-                    if (downY < h * 0.32f && abs(stepX) > dp(3)) {
-                        val dir = if (stepX > 0) 1 else -1
-                        if (lastDir != 0 && dir != lastDir) directionReversals++
+                    if (target.isHeadZone(downY) && abs(sx) > dp(3)) {
+                        val dir = if (sx > 0) 1 else -1
+                        if (lastDir != 0 && dir != lastDir) headRubReversals++
                         lastDir = dir
-                        totalRubX += abs(stepX)
-                        target.setDragTilt(stepX * 0.35f)
                         val now = System.currentTimeMillis()
-                        if ((directionReversals >= 1 || totalRubX > dp(60)) && now - lastRubBurstMs > 550L) {
-                            lastRubBurstMs = now
+                        if (headRubReversals >= 1 && now - lastRubMs > 700L) {
+                            lastRubMs = now
                             target.playHeadpat(haptic = false)
-                            target.spawnHeartBurst(yRatio = 0.14f)
+                            target.spawnHeartBurst()
                             showCaption(HEADPAT_LINES.random())
                         }
-                    } else if (moved) {
-                        target.setDragTilt((dx / view.width.coerceAtLeast(1)) * 14f)
                     }
                     true
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(longPressTask)
-                    target.resetTiltAnimated()
+                    target.setGaze(0f, 0f)
+                    if (grabbedHand) {
+                        grabbedHand = false
+                        target.releaseHand()
+                        showCaption("Hehe, letting go!")
+                        return@setOnTouchListener true
+                    }
                     if (event.actionMasked != MotionEvent.ACTION_UP || longPressed) return@setOnTouchListener true
 
                     val dx = event.x - downX
                     val dy = event.y - downY
-                    val rubTriggered = downY < h * 0.32f && directionReversals >= 1
-
+                    val rubTriggered = target.isHeadZone(downY) && headRubReversals >= 1
                     if (!rubTriggered && moved) {
                         when {
                             dy < -dp(72) && abs(dy) > abs(dx) -> {
-                                target.playJumpWave()
-                                showCaption("Yay! Big energy!")
+                                target.playCheer()
+                                showCaption("Woo! Let's go!")
                             }
                             dy > dp(82) && abs(dy) > abs(dx) -> {
                                 target.playThinking(1400L)
@@ -386,32 +406,33 @@ class CompanionActivity : Activity() {
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                                 )
                             }
-                            abs(dx) > dp(72) -> {
-                                if (dx > 0) {
-                                    target.playPeaceWink()
-                                    showCaption("Smooth move!")
-                                } else {
-                                    target.playSignaturePose()
-                                    showCaption("Like this pose?")
-                                }
-                            }
                         }
                     } else if (!rubTriggered && !moved) {
                         val now = System.currentTimeMillis()
-                        if (now - lastTapTime < 280L) {
+                        if (now - lastTapTime < 260L) {
                             pendingSingleTap?.let { handler.removeCallbacks(it) }
                             pendingSingleTap = null
                             lastTapTime = 0L
-                            handleDoubleTap()
+                            target.playCheer()
+                            showCaption("Woo! Double tap!")
                         } else {
                             lastTapTime = now
-                            val ratioY = downY / h
+                            val isHead = target.isHeadZone(downY)
                             val task = Runnable {
                                 pendingSingleTap = null
-                                handleZoneTap(ratioY)
+                                if (isHead) {
+                                    target.playHeadpat()
+                                    showCaption(HEADPAT_LINES.random())
+                                } else if (downY < h * 0.65f) {
+                                    target.playWave()
+                                    showCaption(WAVE_LINES.random())
+                                } else {
+                                    target.playShrug()
+                                    showCaption("Hey, works for me!")
+                                }
                             }
                             pendingSingleTap = task
-                            handler.postDelayed(task, 250L)
+                            handler.postDelayed(task, 240L)
                         }
                     }
                     true
@@ -422,93 +443,49 @@ class CompanionActivity : Activity() {
         }
     }
 
-    private fun handleZoneTap(ratioY: Float) {
-        when {
-            ratioY < 0.28f -> {
-                character.playHeadpat()
-                showCaption(HEADPAT_LINES.random())
-            }
-            ratioY < 0.56f -> {
-                character.playWave()
-                showCaption(WAVE_LINES.random())
-            }
-            else -> {
-                if (comboIndex % 2 == 0) {
-                    character.playPeaceWink()
-                    showCaption("Gotchu! Ready when you are!")
-                } else {
-                    character.playSignaturePose()
-                    showCaption("Feeling confident today!")
-                }
-                comboIndex++
-            }
-        }
-    }
-
-    private fun handleDoubleTap() {
-        when (comboIndex % 3) {
-            0 -> {
-                character.playHeart()
-                showCaption(HEART_LINES.random())
-            }
-            1 -> {
-                character.playJumpWave()
-                showCaption("Hey hey! Double tap!")
-            }
-            else -> {
-                character.playTalk(1700L, haptic = true)
-                showCaption(CHAT_LINES.random())
-            }
-        }
-        comboIndex++
-    }
-
     private fun showCaption(text: String) {
-        fadeCaptionRunnable?.let { handler.removeCallbacks(it) }
         speechBubble.text = text
         speechBubble.animate().cancel()
         speechBubble.scaleX = 0.94f
         speechBubble.scaleY = 0.94f
-        speechBubble.alpha = 0.6f
-        speechBubble.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).start()
+        speechBubble.alpha = 0.7f
+        speechBubble.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(170L).start()
     }
 
     private fun applyBackdrop() {
-        val bg = if (darkBackdrop) {
-            GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#251942"),
-                    Color.parseColor("#13172B"),
-                    Color.parseColor("#0A0D18"),
-                ),
+        val colors = when (bgIndex) {
+            1 -> intArrayOf(
+                Color.parseColor("#FFB3D4"),
+                Color.parseColor("#B784F5"),
+                Color.parseColor("#47398A"),
             )
-        } else {
-            GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#FF9EC7"),
-                    Color.parseColor("#B889F4"),
-                    Color.parseColor("#4B3F8E"),
-                ),
+            2 -> intArrayOf(
+                Color.parseColor("#E6EEFC"),
+                Color.parseColor("#B6C8EB"),
+                Color.parseColor("#5C6E99"),
+            )
+            else -> intArrayOf(
+                Color.parseColor("#2F1F54"),
+                Color.parseColor("#14182D"),
+                Color.parseColor("#090C17"),
             )
         }
-        root.background = bg
+        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors)
     }
 
     private fun floatLabel(): String =
         if (FloatingAssistantService.isRunning) "Hide Float" else "Float Home"
 
-    private fun makePill(label: String, dark: Boolean, onClick: () -> Unit): Button =
+    private fun makePill(label: String, onClick: () -> Unit): Button =
         Button(this).apply {
             text = label
             isAllCaps = false
             minHeight = dp(34)
             minWidth = 0
-            setTextColor(if (dark) Color.parseColor("#F1F3FF") else Color.parseColor("#1B1D2E"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(Color.parseColor("#F1F3FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setBackgroundResource(R.drawable.bg_quick_pill)
-            setPadding(dp(13), dp(6), dp(13), dp(6))
+            setPadding(dp(11), dp(6), dp(11), dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -533,26 +510,14 @@ class CompanionActivity : Activity() {
 
     companion object {
         private val WAVE_LINES = listOf(
-            "Hey! What's on your mind?",
-            "Hi there! Good to see you!",
-            "Hey! Need a hand?",
-            "Wave back at me!",
+            "Hey! Real smooth wave!",
+            "Hi there!",
+            "How natural does that feel?",
         )
         private val HEADPAT_LINES = listOf(
             "Hehe, stop it~",
             "Aww thanks!",
-            "Okay, I like that!",
             "Careful with my cap!",
-        )
-        private val HEART_LINES = listOf(
-            "Sending good vibes!",
-            "Always got your back!",
-            "Love hanging out with you!",
-        )
-        private val CHAT_LINES = listOf(
-            "Tap Ask AI and let's chat!",
-            "Ready whenever you are!",
-            "Want me to float on your home screen?",
         )
     }
 }

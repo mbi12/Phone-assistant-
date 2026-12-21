@@ -72,16 +72,16 @@ class QuickAssistantActivity : Activity() {
 
         // Companion peeking right over the top edge of the card!
         companionPeek = CompanionCharacterView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(138), dp(176)).apply {
-                bottomMargin = -dp(24)
+            layoutParams = LinearLayout.LayoutParams(dp(158), dp(192)).apply {
+                bottomMargin = -dp(26)
             }
             contentDescription = "Tap your companion"
             setOnClickListener {
                 when (tapCycle % 4) {
                     0 -> playWave()
-                    1 -> playPeaceWink()
-                    2 -> playHeart()
-                    else -> playSignaturePose()
+                    1 -> playShrug()
+                    2 -> playHeadpat()
+                    else -> playCheer()
                 }
                 tapCycle++
             }
@@ -153,7 +153,7 @@ class QuickAssistantActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                if (!s.isNullOrBlank() && companionPeek.getCurrentPose() != CompanionCharacterView.Pose.THINKING) {
+                if (!s.isNullOrBlank() && companionPeek.getCurrentAction() != CompanionCharacterView.Action.THINK) {
                     companionPeek.playThinking(holdMs = 3000L, haptic = false)
                 }
             }
@@ -223,7 +223,7 @@ class QuickAssistantActivity : Activity() {
                 FloatingAssistantService.toggle(this)
                 bubbleButton.text = bubbleLabel()
                 if (FloatingAssistantService.isRunning) {
-                    companionPeek.playHeart()
+                    companionPeek.playCheer()
                 } else {
                     companionPeek.playWave()
                 }
@@ -309,7 +309,7 @@ class QuickAssistantActivity : Activity() {
     private fun sendPrompt(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) {
-            companionPeek.playPeaceWink()
+            companionPeek.playShrug()
             Toast.makeText(this, "Type a message first", Toast.LENGTH_SHORT).show()
             return
         }
