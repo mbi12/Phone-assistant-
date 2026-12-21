@@ -39,7 +39,7 @@ jobs:
             :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/build.log"
           status=${PIPESTATUS[0]}
           if [[ $status -ne 0 ]]; then
-            grep -E "e: |ERROR:|FAILURE:|Manifest merger failed|requires a minimum SDK|is only available on|minSdkVersion" "$RUNNER_TEMP/build.log" | head -n 40 | while IFS= read -r line; do
+            grep -E "e: |ERROR:|FAILURE:|Manifest merger failed|requires a minimum SDK|is only available on|minSdkVersion|cannot be smaller" "$RUNNER_TEMP/build.log" | head -n 40 | while IFS= read -r line; do
               echo "::error::$line"
             done
             tail -n 30 "$RUNNER_TEMP/build.log" | while IFS= read -r line; do
