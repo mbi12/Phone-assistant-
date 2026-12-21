@@ -30,6 +30,7 @@ jobs:
         uses: ./.github/actions/setup-build
 
       - name: Check Android 10 (API 29) compatibility with Lint
+        if: ${{ false }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -15,14 +15,14 @@ import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 
 /** 负责 Shell 进程的启动接纳、所有权识别、进程树终止与回收。 */
 internal class ShellProcessSupervisor(
-    private val allowTreeFallback: Boolean = !isAndroidRuntime(),
+    private val allowTreeFallback: Boolean = !isAndroidRuntime() || isLegacyAndroidApi(),
     private val setsidCommand: String = "setsid",
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     private val ptyExecutable: () -> File? = { TerminalRuntime.nativeExecutable(PTY_EXECUTABLE) },
 ) {
     private companion object {
         const val PROCESS_REAP_TIMEOUT_MS = 1_000L
-        const val PROCESS_OWNERSHIP_WAIT_MS = 500L
+        const val PROCESS_OWNERSHIP_WAIT_MS = 2_000L
         const val PROCESS_SIGNAL_TIMEOUT_MS = 1_000L
         const val DEFAULT_PTY_COLS = 120
         const val DEFAULT_PTY_ROWS = 40
@@ -32,7 +32,15 @@ internal class ShellProcessSupervisor(
         fun isAndroidRuntime(): Boolean =
             System.getProperty("java.vm.name").orEmpty().equals("Dalvik", ignoreCase = true) ||
                 System.getProperty("java.runtime.name").orEmpty().contains("Android", ignoreCase = true)
+
+        fun isLegacyAndroidApi(): Boolean =
+            runCatching { android.os.Build.VERSION.SDK_INT in 1 until android.os.Build.VERSION_CODES.R }
+                .getOrDefault(false)
     }
+
+    @Volatile
+    internal var lastStartFailureReason: String? = null
+        private set
 
     private val activeProcesses = mutableSetOf<Process>()
     private val processMetadata = mutableMapOf<Process, ProcessMetadata>()
@@ -56,16 +64,34 @@ internal class ShellProcessSupervisor(
         ptyCols: Int = DEFAULT_PTY_COLS,
         ptyRows: Int = DEFAULT_PTY_ROWS,
     ): Process? {
-        if (isClosing) return null
+        if (isClosing) {
+            lastStartFailureReason = "supervisor is closing"
+            return null
+        }
+        lastStartFailureReason = null
         require(identity == "root" || identity == "user") { "identity 仅支持 root/user" }
         require(!environment.isLinux || identity == "root" || LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) {
             "Linux 工具环境仅支持 root identity"
         }
-        if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) return null
-        if (identity == "root" && !rootAvailable()) return null
+        if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) {
+            lastStartFailureReason = "proot environment does not support root identity"
+            return null
+        }
+        if (identity == "root" && !rootAvailable()) {
+            lastStartFailureReason = "root access is not available"
+            return null
+        }
         val ownershipFile = runCatching {
-            File.createTempFile("eta-terminal-", ".owner")
-        }.getOrNull() ?: return null
+            val dir = TerminalRuntime.temporaryDirectory
+            if (dir.isDirectory || dir.mkdirs()) {
+                File.createTempFile("eta-terminal-", ".owner", dir)
+            } else {
+                File.createTempFile("eta-terminal-", ".owner")
+            }
+        }.getOrElse { err ->
+            lastStartFailureReason = "temp file failed: ${err.javaClass.simpleName}: ${err.message}"
+            return null
+        }
         val ownershipToken = UUID.randomUUID().toString().replace("-", "")
         val launcher = try {
             buildTrackedShellLauncher(
@@ -97,8 +123,9 @@ internal class ShellProcessSupervisor(
                 builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
             }
             builder.redirectErrorStream(mergeStderr).start()
-        }.getOrElse {
+        }.getOrElse { err ->
             ownershipFile.delete()
+            lastStartFailureReason = "ProcessBuilder failed: ${err.javaClass.simpleName}: ${err.message}"
             return null
         }
         val metadata = ProcessMetadata(identity, ownershipFile, ownershipToken)
@@ -121,6 +148,14 @@ internal class ShellProcessSupervisor(
             processMetadata[process] === metadata && !isClosing
         }
         if (ownership == null || !stillAccepted) {
+            if (ownership == null) {
+                val raw = runCatching { metadata.ownershipFile.readText().trim() }.getOrNull().orEmpty()
+                lastStartFailureReason = if (raw.isNotEmpty()) {
+                    "ownership check rejected: $raw"
+                } else {
+                    "ownership file timed out"
+                }
+            }
             terminateAndReap(process, metadata)
             unregisterProcess(process)
             return null
@@ -247,7 +282,7 @@ internal class ShellProcessSupervisor(
             "printf '%s unavailable\\n' \"${'$'}${'$'}\" > $path; exit 126"
         }
         val safeSetsid = shellQuote(setsidCommand)
-        return "$exportOwner; if command -v $safeSetsid >/dev/null 2>&1; then " +
+        return "$exportOwner; if command -v $safeSetsid >/dev/null 2>&1 && $safeSetsid -w sh -c : >/dev/null 2>&1; then " +
             "exec $safeSetsid -w sh -c ${shellQuote(groupScript)}; else $fallback; fi"
     }
 
@@ -622,7 +657,12 @@ internal fun runOneShotShell(
     ) ?: return OneShotShellResult(
         if (processSupervisor.isClosing) -3 else -1,
         ByteArray(0),
-        if (processSupervisor.isClosing) "操作已取消".toByteArray() else "无法启动进程".toByteArray(),
+        if (processSupervisor.isClosing) {
+            "Operation cancelled".toByteArray()
+        } else {
+            val reason = processSupervisor.lastStartFailureReason
+            (if (reason.isNullOrBlank()) "Unable to start shell process" else "Unable to start shell process: $reason").toByteArray()
+        },
     )
 
     try {
