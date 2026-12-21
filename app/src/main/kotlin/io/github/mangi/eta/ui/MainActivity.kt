@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui
 
 import android.app.UiModeManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
 
     // 清除旧版本持久化的应用级夜间模式覆盖，避免系统改写 Configuration.uiMode 触发窗口闪烁或污染跟随系统判定。
     private fun clearLegacyApplicationNightModeOverride() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         getSystemService(UiModeManager::class.java)
             ?.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
     }

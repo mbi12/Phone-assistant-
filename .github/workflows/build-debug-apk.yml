@@ -29,6 +29,39 @@ jobs:
       - name: Set up JDK, Gradle, and Android SDK
         uses: ./.github/actions/setup-build
 
+      - name: Check Android 10 (API 29) compatibility with Lint
+        run: |
+          set +e
+          ./gradlew --no-daemon --no-configuration-cache :app:lintDebug 2>&1 | tee "$RUNNER_TEMP/lint.log"
+          REPORT="app/build/reports/lint-results-debug.xml"
+          if [[ ! -f "$REPORT" ]]; then
+            echo "::error::Lint report missing"
+            tail -n 30 "$RUNNER_TEMP/lint.log" | while IFS= read -r line; do echo "::notice::$line"; done
+            exit 1
+          fi
+          COUNT=$(python3 - "$REPORT" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          tree = ET.parse(sys.argv[1])
+          issues = []
+          for el in tree.getroot().findall("issue"):
+              issue_id = el.attrib.get("id", "")
+              if issue_id in ("NewApi", "InlinedApi"):
+                  msg = el.attrib.get("message", "")
+                  loc = el.find("location")
+                  path = loc.attrib.get("file", "").split("Phone-assistant-/")[-1] if loc is not None else ""
+                  line = loc.attrib.get("line", "") if loc is not None else ""
+                  issues.append(f"{issue_id} {path}:{line} — {msg}")
+          print(f"::notice::NEW_API_COUNT={len(issues)}", file=sys.stderr)
+          for item in issues[:45]:
+              print(f"::error::{item}", file=sys.stderr)
+          print(len(issues))
+          PY
+          )
+          if [[ "${COUNT:-0}" -gt 0 ]]; then
+            echo "::notice::Found $COUNT NewApi/InlinedApi issues; skipping APK build until fixed."
+            exit 1
+          fi
+
       - name: Build Debug APK
         env:
           HEAD_SHA: ${{ github.sha }}
