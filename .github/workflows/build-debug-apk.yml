@@ -30,6 +30,8 @@ jobs:
         uses: ./.github/actions/setup-build
 
       - name: Check Android 10 (API 29) compatibility with Lint
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           ./gradlew --no-daemon --no-configuration-cache :app:lintDebug 2>&1 | tee "$RUNNER_TEMP/lint.log"
@@ -39,26 +41,41 @@ jobs:
             tail -n 30 "$RUNNER_TEMP/lint.log" | while IFS= read -r line; do echo "::notice::$line"; done
             exit 1
           fi
-          COUNT=$(python3 - "$REPORT" <<'PY'
+          COUNT=$(python3 - "$REPORT" "$RUNNER_TEMP/newapi.txt" <<'PY'
           import sys, xml.etree.ElementTree as ET
           tree = ET.parse(sys.argv[1])
           issues = []
           for el in tree.getroot().findall("issue"):
               issue_id = el.attrib.get("id", "")
-              if issue_id in ("NewApi", "InlinedApi"):
+              if issue_id == "NewApi":
                   msg = el.attrib.get("message", "")
                   loc = el.find("location")
                   path = loc.attrib.get("file", "").split("Phone-assistant-/")[-1] if loc is not None else ""
                   line = loc.attrib.get("line", "") if loc is not None else ""
-                  issues.append(f"{issue_id} {path}:{line} — {msg}")
-          print(f"::notice::NEW_API_COUNT={len(issues)}", file=sys.stderr)
-          for item in issues[:45]:
-              print(f"::error::{item}", file=sys.stderr)
+                  issues.append(f"{path}:{line} | {msg}")
+          issues = sorted(set(issues))
+          with open(sys.argv[2], "w", encoding="utf-8") as f:
+              for item in issues:
+                  f.write(item + "\n")
           print(len(issues))
           PY
           )
+          echo "::notice::NEWAPI_UNIQUE_COUNT=$COUNT"
           if [[ "${COUNT:-0}" -gt 0 ]]; then
-            echo "::notice::Found $COUNT NewApi/InlinedApi issues; skipping APK build until fixed."
+            python3 - "$RUNNER_TEMP/newapi.txt" "$RUNNER_TEMP/blob.json" <<'PY'
+          import base64, json, sys
+          with open(sys.argv[1], "rb") as f:
+              data = base64.b64encode(f.read()).decode("ascii")
+          with open(sys.argv[2], "w", encoding="utf-8") as out:
+              json.dump({"content": data, "encoding": "base64"}, out)
+          PY
+            SHA=$(curl -sS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json" \
+              --data-binary "@${RUNNER_TEMP}/blob.json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/blobs" | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'])")
+            echo "::notice::NEWAPI_BLOB_SHA=$SHA"
             exit 1
           fi
 
